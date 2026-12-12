@@ -1,0 +1,31 @@
+# --- Secrets: never commit real environment files ---------------------------
+.env
+.env.*
+!.env.example
+
+# --- Python -----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- Virtual environments ---------------------------------------------------
+venv/
+.venv/
+env/
+myvenv/
+
+# --- Django -----------------------------------------------------------------
+db.sqlite3
+db.sqlite3-journal
+staticfiles/
+media/
+*.log
+
+# --- Editors / OS -----------------------------------------------------------
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
