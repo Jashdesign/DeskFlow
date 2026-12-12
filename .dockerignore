@@ -1,0 +1,38 @@
+# Files that must never be copied into the Docker image.
+
+# Secrets (configuration is passed in at runtime by docker-compose.yml)
+.env
+.env.*
+!.env.example
+
+# Version control
+.git
+.gitignore
+
+# Virtual environments
+venv/
+.venv/
+env/
+myvenv/
+
+# Python caches and local artefacts
+**/__pycache__
+**/*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+db.sqlite3
+*.log
+staticfiles/
+media/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Docker files themselves
+Dockerfile
+docker-compose.yml
+.dockerignore

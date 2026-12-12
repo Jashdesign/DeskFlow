@@ -1,0 +1,63 @@
+# DeskFlow - local development stack.
+#
+#   web    Django development server (source code is bind-mounted, so edits
+#          reload automatically)
+#   redis  Redis 7, ready for Celery in a later module
+#
+# PostgreSQL is NOT started here. The web container connects to the PostgreSQL
+# server that already runs on your machine, through host.docker.internal.
+# See README.md -> "Running with Docker Compose" for the requirements.
+
+name: deskflow
+
+services:
+  web:
+    build: .
+    image: deskflow-web:dev
+    command: python manage.py runserver 0.0.0.0:8000
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Values here override the ones from .env, inside the container only.
+      # 127.0.0.1 inside a container means the container itself, so point
+      # Django at the host machine's PostgreSQL instead.
+      DB_HOST: ${DOCKER_DB_HOST:-host.docker.internal}
+      # Not used by Django yet; reserved for Celery in a later module.
+      REDIS_URL: redis://redis:6379/0
+    extra_hosts:
+      # Built in on Docker Desktop; this line makes it work on Linux as well.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - .:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # Healthy only when /api/health/ answers 200 (Django up + database reachable).
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      # Reachable from your machine only (not from the network).
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  redis_data:

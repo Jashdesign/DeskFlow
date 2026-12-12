@@ -11,21 +11,30 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 from pathlib import Path
+import environ
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Environment variables
+# Values come from the real environment first, then from the .env file in the
+# project root. A variable that is already set in the environment wins, which
+# is how docker-compose.yml points DB_HOST at the host machine.
+# Copy .env.example to .env to get started.
+env = environ.Env(
+    DEBUG=(bool, False),
+)
+env.read_env(BASE_DIR / '.env')
 
-# Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-rggju2+_0rw9d3das2bcvun#@*nosl$7hgvwj6fyu^!kwa^#*7'
+SECRET_KEY = env('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = env('DEBUG')
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=['localhost', '127.0.0.1'])
 
 
 # Application definition
@@ -37,6 +46,13 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'rest_framework',
+    'apps.accounts.apps.AccountsConfig',
+    'apps.organizations.apps.OrganizationsConfig',
+    'apps.tickets.apps.TicketsConfig',
+    'apps.notifications.apps.NotificationsConfig',
+    'apps.automation.apps.AutomationConfig',
+    'apps.reporting.apps.ReportingConfig',
 ]
 
 MIDDLEWARE = [
@@ -49,7 +65,7 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
-ROOT_URLCONF = 'DeskFlow.urls'
+ROOT_URLCONF = 'config.urls'
 
 TEMPLATES = [
     {
@@ -66,7 +82,7 @@ TEMPLATES = [
     },
 ]
 
-WSGI_APPLICATION = 'DeskFlow.wsgi.application'
+WSGI_APPLICATION = 'config.wsgi.application'
 
 
 # Database
@@ -74,11 +90,21 @@ WSGI_APPLICATION = 'DeskFlow.wsgi.application'
 
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': env('DB_NAME'),
+        'USER': env('DB_USER'),
+        'PASSWORD': env('DB_PASSWORD'),
+        'HOST': env('DB_HOST', default='127.0.0.1'),
+        'PORT': env('DB_PORT', default='5432'),
+        'OPTIONS': {
+            # Give up after 5 seconds instead of hanging when PostgreSQL is
+            # unreachable, so /api/health/ can report the problem quickly.
+            'connect_timeout': 5,
+        },
     }
 }
 
+AUTH_USER_MODEL = 'accounts.User'
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
