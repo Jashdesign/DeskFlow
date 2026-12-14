@@ -2,7 +2,7 @@
 #
 #   web    Django development server (source code is bind-mounted, so edits
 #          reload automatically)
-#   redis  Redis 7, ready for Celery in a later module
+#   redis  Redis 7: Django's cache (API rate limits) now, Celery in a later module
 #
 # PostgreSQL is NOT started here. The web container connects to the PostgreSQL
 # server that already runs on your machine, through host.docker.internal.
@@ -24,7 +24,10 @@ services:
       # 127.0.0.1 inside a container means the container itself, so point
       # Django at the host machine's PostgreSQL instead.
       DB_HOST: ${DOCKER_DB_HOST:-host.docker.internal}
-      # Not used by Django yet; reserved for Celery in a later module.
+      # Redis is reached by its service name inside the Compose network.
+      # Database 1: Django's cache (rate-limit counters).
+      REDIS_CACHE_URL: redis://redis:6379/1
+      # Database 0: not used by Django yet; reserved for Celery in a later module.
       REDIS_URL: redis://redis:6379/0
     extra_hosts:
       # Built in on Docker Desktop; this line makes it work on Linux as well.

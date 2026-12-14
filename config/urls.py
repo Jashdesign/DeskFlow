@@ -1,15 +1,26 @@
-"""
-URL configuration for DeskFlow project.
-
-The `urlpatterns` list routes URLs to views. For more information please see:
-    https://docs.djangoproject.com/en/5.2/topics/http/urls/
-"""
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
+
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from config.views import HealthCheckView
 
+
 urlpatterns = [
+    # Django Admin
     path('admin/', admin.site.urls),
+
+    # Health Check
     path('api/health/', HealthCheckView.as_view(), name='health-check'),
+
+    # Authentication APIs (login, refresh, logout, password reset, me)
+    path('api/v1/auth/', include('apps.accounts.urls')),
+
+    # Company registration, employee management and invitations
+    # (/api/v1/organizations/... and /api/v1/invitations/accept/)
+    path('api/v1/', include('apps.organizations.urls')),
+
+    # API documentation
+    path('api/schema/', SpectacularAPIView.as_view(), name='api-schema'),
+    path('api/docs/', SpectacularSwaggerView.as_view(url_name='api-schema'), name='api-docs'),
 ]

@@ -1,7 +1,10 @@
+import uuid
 from unittest import mock
 
+from django.core.cache import cache, caches
+from django.core.cache.backends.redis import RedisCache
 from django.db import OperationalError
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 HEALTH_URL = "/api/health/"
@@ -53,3 +56,76 @@ class HealthCheckTests(TestCase):
     def test_only_safe_methods_are_allowed(self):
         self.assertEqual(self.client.post(HEALTH_URL).status_code, 405)
         self.assertEqual(self.client.head(HEALTH_URL).status_code, 200)
+
+    def test_is_not_rate_limited(self):
+        # More requests than the largest per-minute API limit (100).
+        statuses = {self.client.get(HEALTH_URL).status_code for _ in range(110)}
+        self.assertEqual(statuses, {200})
+
+
+class RedisCacheTests(SimpleTestCase):
+    """Uses the real configured cache: Redis must be running (docker compose up -d redis)."""
+
+    def test_default_cache_is_redis_and_reachable(self):
+        self.assertIsInstance(caches["default"], RedisCache)
+
+        key = f"deskflow:test:{uuid.uuid4()}"
+        cache.set(key, "ok", timeout=30)
+        self.addCleanup(cache.delete, key)
+        self.assertEqual(cache.get(key), "ok")
+
+
+class ApiDocumentationTests(TestCase):
+    def get_schema(self):
+        response = self.client.get("/api/schema/", HTTP_ACCEPT="application/vnd.oai.openapi+json")
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def test_schema_documents_every_endpoint(self):
+        paths = self.get_schema()["paths"]
+
+        for path in (
+            "/api/v1/auth/login/",
+            "/api/v1/auth/refresh/",
+            "/api/v1/auth/logout/",
+            "/api/v1/auth/password-reset/",
+            "/api/v1/auth/password-reset/confirm/",
+            "/api/v1/auth/me/",
+            "/api/v1/organizations/register/",
+            "/api/v1/organizations/verify-email/",
+            "/api/v1/organizations/{organization_slug}/members/",
+            "/api/v1/organizations/{organization_slug}/members/{membership_id}/",
+            "/api/v1/organizations/{organization_slug}/members/{membership_id}/role/",
+            "/api/v1/organizations/{organization_slug}/members/{membership_id}/deactivate/",
+            "/api/v1/organizations/{organization_slug}/members/{membership_id}/reactivate/",
+            "/api/v1/organizations/{organization_slug}/invitations/",
+            "/api/v1/organizations/{organization_slug}/invitations/{invitation_id}/resend/",
+            "/api/v1/organizations/{organization_slug}/invitations/{invitation_id}/revoke/",
+            "/api/v1/invitations/accept/",
+            "/api/health/",
+        ):
+            self.assertIn(path, paths)
+
+    def test_schema_declares_jwt_bearer_authentication(self):
+        schema = self.get_schema()
+
+        self.assertEqual(
+            schema["components"]["securitySchemes"]["jwtAuth"],
+            {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
+        )
+        paths = schema["paths"]
+        self.assertEqual(paths["/api/v1/auth/me/"]["get"]["security"], [{"jwtAuth": []}])
+        self.assertEqual(paths["/api/v1/auth/logout/"]["post"]["security"], [{"jwtAuth": []}])
+        for path in ("/api/v1/auth/login/", "/api/v1/auth/refresh/",
+                     "/api/v1/auth/password-reset/", "/api/v1/auth/password-reset/confirm/",
+                     "/api/v1/organizations/register/", "/api/v1/organizations/verify-email/"):
+            self.assertNotIn({"jwtAuth": []}, paths[path]["post"].get("security", []))
+        # Tenant endpoints need a token; accepting an invitation works with or without one.
+        members = paths["/api/v1/organizations/{organization_slug}/members/"]["get"]
+        self.assertEqual(members["security"], [{"jwtAuth": []}])
+        self.assertEqual(paths["/api/v1/invitations/accept/"]["post"]["security"], [{"jwtAuth": []}, {}])
+
+    def test_swagger_ui_is_served(self):
+        response = self.client.get("/api/docs/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "swagger-ui")

@@ -5,7 +5,8 @@ Project-level views that do not belong to any single app.
 import logging
 
 from django.db import connection
-from rest_framework import status
+from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema, inline_serializer
+from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
@@ -49,6 +50,27 @@ class HealthCheckView(APIView):
     throttle_classes = []
     renderer_classes = [JSONRenderer]  # always JSON, never the browsable API
 
+    @extend_schema(
+        tags=["health"],
+        summary="Health check",
+        description="Public. Reports whether Django is running and PostgreSQL is reachable.",
+        responses={
+            200: OpenApiResponse(
+                response=inline_serializer(
+                    "HealthStatus",
+                    fields={"status": serializers.CharField(), "database": serializers.CharField()},
+                ),
+                description="Healthy.",
+                examples=[OpenApiExample("Healthy", value={"status": "healthy", "database": "connected"})],
+            ),
+            503: OpenApiResponse(
+                description="Database unreachable.",
+                examples=[
+                    OpenApiExample("Unhealthy", value={"status": "unhealthy", "database": "disconnected"}),
+                ],
+            ),
+        },
+    )
     def get(self, request):
         if database_is_reachable():
             return Response({"status": "healthy", "database": "connected"})

@@ -2,7 +2,7 @@
 
 Legend: `[x]` done **and verified** · `[ ]` not done / not verified
 
-Last verified: 2026-12-13
+Last verified: 2026-12-14
 
 ---
 
@@ -70,19 +70,374 @@ Last verified: 2026-12-13
 
 ### Automated tests
 
-- [x] 20 tests (accounts + health check) pass
-- [ ] Test suite run against **PostgreSQL**: blocked because `deskflow_user`
-      lacks `CREATEDB`. Verified with an in-memory SQLite override instead.
-      Fix: `ALTER ROLE deskflow_user CREATEDB;` (run as `postgres`).
+- [x] 20 tests (accounts + health check) pass (in-memory SQLite override at the time)
+- [x] Test suite run against **PostgreSQL**: done in Module 02 (2026-12-14), see
+      "PostgreSQL verification (Module 02)"
 
 ### Housekeeping (manual)
 
-- [ ] Grant `CREATEDB` to `deskflow_user` so `python manage.py test` runs on PostgreSQL
+- [x] Run `python manage.py test` on PostgreSQL: done without granting `CREATEDB`
+      (pre-created `test_deskflow_db` + `--keepdb`, see "PostgreSQL verification (Module 02)")
 - [ ] Delete the unused `db.sqlite3` (left over from the original `startproject`; git-ignored)
-- [ ] Commit the Module 01 work (nothing has been committed or pushed yet)
+- [x] Commit the Module 01 work (merged to `main` via PR #1)
 
 ---
 
 ## Module 02 - Organisations, Memberships & Authentication
 
-- [ ] Not started
+### Stage 2.1 - JWT Authentication
+
+Last verified: 2026-12-13 on branch `feat/module-2-auth-org` (not committed)
+
+#### Configuration (existing, verified and kept)
+
+- [x] Simple JWT `JWTAuthentication` + `IsAuthenticated` as REST_FRAMEWORK defaults
+- [x] Access token 15 min, refresh token 1 day
+- [x] Refresh rotation + blacklist after rotation
+- [x] Separate `JWT_SIGNING_KEY` from `.env` (differs from `SECRET_KEY`)
+- [x] `token_blacklist` installed; all 13 migrations applied to PostgreSQL
+- [x] `.env.example` now includes `JWT_SIGNING_KEY` (it was missing)
+
+#### Login - `POST /api/v1/auth/login/`
+
+- [x] Email + password return access and refresh tokens
+- [x] Invalid password, unknown email and inactive user get an identical 401
+- [x] Email matching ignores case and surrounding spaces
+- [x] `last_login` updated
+
+#### Refresh - `POST /api/v1/auth/refresh/`
+
+- [x] New access token + rotated refresh token
+- [x] Old refresh token blacklisted and rejected (401)
+- [x] Expired, blacklisted, malformed and access-type tokens rejected (401)
+- [x] Inactive user rejected (401)
+- [x] **Fixed:** deleted user's token returned HTTP 500 (Simple JWT 5.5.1); now 401
+
+#### Logout - `POST /api/v1/auth/logout/`
+
+- [x] **Replaced** Simple JWT's `TokenBlacklistView`, which needed no authentication
+      and let anyone blacklist anyone's token
+- [x] Requires a valid access token (401 without)
+- [x] Refresh token must belong to the authenticated user (403 otherwise)
+- [x] Invalid, expired, wrong-type and already-blacklisted tokens rejected (400)
+- [x] Documented: existing access tokens stay valid until expiry (max 15 min)
+
+#### Password reset
+
+- [x] `POST /api/v1/auth/password-reset/`: generic response, no account enumeration
+- [x] Django `default_token_generator` + base64 `uid`; link valid 1 hour
+- [x] Only active users with a usable password receive emails
+- [x] Email via Django mail API (console backend in development); modular for Resend
+- [x] Token never in API responses or logs; email failures don't change the response
+- [x] Rate limited: 5 requests/hour per IP
+- [x] `POST /api/v1/auth/password-reset/confirm/`: validates uid, token, expiry
+- [x] Django password validators applied
+- [x] Token single-use (password change invalidates it); reuse rejected
+- [x] All of the user's refresh tokens revoked on successful reset
+- [x] New password works for login; old password rejected
+
+#### Current user - `GET /api/v1/auth/me/`
+
+- [x] Authenticated only (401 otherwise, including expired, invalid or refresh-type tokens)
+- [x] Returns `id, email, first_name, last_name, is_active, date_joined` only
+- [x] User always taken from the token; request parameters ignored
+- [x] Read-only (POST/PUT/PATCH/DELETE → 405)
+
+#### API documentation
+
+- [x] drf-spectacular added (no docs setup existed); `/api/schema/` and `/api/docs/`
+- [x] All auth endpoints documented with request bodies, responses and errors
+- [x] `jwtAuth` Bearer scheme on protected endpoints; public endpoints unsecured
+- [x] `manage.py spectacular --validate --fail-on-warn` passes
+
+#### Tests
+
+- [x] 79 tests pass (23 existing + 56 new) using in-memory SQLite
+- [x] 28 end-to-end checks pass against **PostgreSQL** (in-process, rolled back)
+- [x] Live `runserver` HTTP smoke test (non-mutating endpoints)
+- [x] Django test suite on PostgreSQL (2026-12-14, see "PostgreSQL verification (Module 02)")
+
+#### Housekeeping
+
+- [x] `requirements.txt` converted from UTF-16 to UTF-8 (Git showed it as binary)
+- [x] Docker image rebuilt (`deskflow-web:dev`, 2026-12-13): contains `djangorestframework-simplejwt` 5.5.1
+      and `drf-spectacular` 0.30.0 (checked in the `web` container on 2026-12-14)
+- [ ] Commit Stage 2.1
+
+### Stage 2.2 - Organization & Membership Models
+
+Last verified: 2026-12-13 on branch `feat/module-2-auth-org` (not committed)
+
+- [x] `Organization`: name, slug, email, contact_number, website, is_active, timestamps
+- [x] Slug generated from the name on creation; numbered suffixes for duplicates
+- [x] Unusual names handled (accents → ASCII, symbols-only/non-Latin → `organization`)
+- [x] Long names truncated so slug + suffix fit 50 characters
+- [x] Slug kept when the organisation is renamed
+- [x] `UNIQUE (slug)` in PostgreSQL
+- [x] `Membership`: user, organization, role, is_active, timestamps
+- [x] Roles via TextChoices: ADMIN, AGENT, CUSTOMER (no SUPER_ADMIN)
+- [x] `UNIQUE (user, organization)` in PostgreSQL
+- [x] `CHECK` constraint: role must be one of the three choices
+- [x] related_name `memberships` on both User and Organization
+- [x] Admin for both models (list columns, search, filters)
+- [x] Migration `organizations.0001_initial` applied; no pending model changes
+- [x] 11 model tests; full suite 90/90 passing (in-memory SQLite)
+- [x] Concurrent slug collisions: retried in the registration service (Stage 2.3)
+
+### Stage 2.3 - Company Registration API
+
+Last verified: 2026-12-13 on branch `feat/module-2-auth-org` (not committed)
+
+#### Registration - `POST /api/v1/organizations/register/`
+
+- [x] Public (no JWT; a stale `Authorization` header is ignored)
+- [x] Serializer validation → `services.register_company()` → `CreateAPIView`; app-level URLs
+- [x] Required fields, email formats, URL, contact number (7–15 digits, optional `+`)
+- [x] Emails lower-cased; contact number stored without separators
+- [x] Password confirmation + Django password validators (including similarity to name/email)
+- [x] Existing account email rejected with a generic message; no duplicate users
+- [x] Organization + inactive Company Admin + `ADMIN` membership in one `transaction.atomic()`
+- [x] No `is_staff` / `is_superuser`, no `SUPER_ADMIN` role; extra request fields ignored
+- [x] Failure part-way rolls everything back (no orphaned organisations or users)
+- [x] Slug collision from a concurrent registration retried (max 3 attempts); existing slugs never changed
+- [x] Email claimed by a concurrent registration after validation → same generic 400
+- [x] 201 response matches the agreed shape (plus `portal_url`); no password, hash or token
+- [x] `password`/`confirm_password` marked as sensitive POST parameters for error reports
+- [x] Portal URL built from `ORGANIZATION_PORTAL_URL` (`{slug}` pattern); no hard-coded domain
+
+#### Email verification - `POST /api/v1/organizations/verify-email/`
+
+- [x] Signed token (`django.core.signing`, dedicated salt); no new package or model
+- [x] Sent only after the registration commits; send failure logged, registration kept
+- [x] Expires after 24 hours (`EMAIL_VERIFICATION_TIMEOUT`)
+- [x] Invalid, tampered, other-purpose and expired tokens rejected (400)
+- [x] Single use; can't reactivate an admin who was deactivated after logging in
+- [x] Activates the user without logging them in; login then works via `/api/v1/auth/login/`
+- [x] Token never in API responses or application logs
+
+#### Documentation & tests
+
+- [x] Both endpoints documented in drf-spectacular; `spectacular --validate --fail-on-warn` passes
+- [x] 20 new registration/verification tests; model tests moved to `organizations/tests/`
+- [x] Full suite 110/110 passing (in-memory SQLite)
+- [x] No migrations needed (`makemigrations --check`)
+- [ ] Live HTTP test against PostgreSQL (not run: it would create real rows in `deskflow_db`)
+- [x] Django test suite on PostgreSQL (2026-12-14, see "PostgreSQL verification (Module 02)")
+
+#### Recommended follow-ups (not implemented, out of scope)
+
+- [x] Rate-limit registration (done in "API Rate Limiting & Security" below)
+- [ ] Resend-verification endpoint (a lost or expired link currently can't be replaced)
+- [ ] Clean-up of registrations that are never verified (their admin email stays reserved)
+
+### API Rate Limiting & Security
+
+Last verified: 2026-12-13 on branch `feat/module-2-auth-org` (not committed)
+
+#### Configuration
+
+- [x] `ScopedRateThrottle` as `DEFAULT_THROTTLE_CLASSES`; only views with a `throttle_scope` are limited
+- [x] Existing authentication, permission and schema settings kept
+- [x] Rates: login 5/min, token_refresh 30/min, logout 10/min, password_reset 5/h,
+      password_reset_confirm 10/h, registration 5/h, email_verification 10/h, user 100/min,
+      invitation 10/h (reserved at the time; now used, see Module 02 completion below)
+- [x] `CACHES` uses Django's `RedisCache`, `REDIS_CACHE_URL` (default `redis://127.0.0.1:6379/1`)
+- [x] Docker Compose: `web` gets `REDIS_CACHE_URL=redis://redis:6379/1`; Redis service unchanged;
+      database 0 still reserved for Celery
+- [x] `redis==8.2.0` added (wasn't installed; checked compatible with Django 5.2's `RedisCache`)
+- [x] **Fixed:** DRF's default `NUM_PROXIES=None` trusted any client-sent `X-Forwarded-For`,
+      so IP limits could be bypassed. Now `NUM_PROXIES` from env, default 0 (header ignored)
+- [x] `.env.example` and README updated (`REDIS_CACHE_URL`, `NUM_PROXIES`, rate-limiting section)
+
+#### Endpoints
+
+- [x] Login, refresh, password reset, reset confirm, registration, email verification: per IP
+- [x] Logout and `/me`: per authenticated user
+- [x] Password reset keeps 5/hour. It already used `ScopedRateThrottle`, but Django's default
+      local-memory cache made the counter per process. Now shared in Redis; its view-level
+      `throttle_classes` was removed because the default covers it
+- [x] Reset confirmation has its own scope, so failed confirmations don't block new reset requests
+- [x] 429 with DRF's standard message and `Retry-After`; documented on all 8 throttled endpoints
+- [x] Health check not throttled (`throttle_classes = []`, no scope); behaviour unchanged
+
+#### Tests
+
+- [x] 11 new tests (one replaces the old password-reset throttle test): each throttled endpoint, per-IP vs per-user identity, forged `X-Forwarded-For`,
+      429 body + `Retry-After`, allowed again after the window, health check not limited,
+      Redis connectivity
+- [x] API tests use a local-memory cache (deterministic; never touch Redis data)
+- [x] Redis connectivity test passes against the Compose Redis (`127.0.0.1:6379/1`)
+- [x] Full suite 120/120 passing (in-memory SQLite for the database, real Redis for the connectivity test)
+- [x] Docker image rebuilt with `redis` 8.2.0; the `web` container reaches Redis through
+      `REDIS_CACHE_URL` (PING from `deskflow-web-1`, checked 2026-12-14)
+
+#### Known limitations (documented in README)
+
+- Throttling is approximate under concurrent requests (non-atomic counters)
+- Not DDoS protection: keep reverse-proxy / WAF / CDN rate limiting in production
+- Throttled endpoints return 500 if Redis is down (they don't fail open)
+- No account-level lockout against distributed login guessing
+
+### Organisation Identification & Tenant Context
+
+Last verified: 2026-12-13 on branch `feat/module-2-auth-org` (not committed)
+
+- [x] `OrganizationContextMixin` (`apps/organizations/mixins.py`) for DRF class-based views
+- [x] Slug taken from the URL kwarg `organization_slug`, never from query parameters or the body
+- [x] Active organisation loaded with one query; `request.organization` and `self.organization`
+      set before authentication and permission checks
+- [x] Available to serializers through the request in the serializer context
+- [x] Unknown and inactive organisations: identical `404 {"detail": "Organization not found."}`
+- [x] Malformed slugs don't match `<slug:...>` routes (404, no database query)
+- [x] Route shapes for both portals: `/api/v1/public/<slug>/...` (customer) and
+      `/api/v1/organizations/<slug>/...` (staff). No production endpoints use them yet
+- [x] JWT authentication unchanged on tenant routes (anonymous staff request → 401)
+- [x] Identification kept separate from authorisation (documented in code and README)
+- [x] Applies only to views using the mixin (no global middleware)
+- [x] **Fixed:** slug generation now skips reserved slugs (`admin`, `api`, `app`, `register`,
+      `verify-email`, `www`). They clashed with the fixed `register/` / `verify-email/` routes
+      and the planned `app.` staff-portal host. No existing organisations were affected (0 in the database)
+- [x] Subdomain support prepared: slug source isolated in `get_organization_slug()`; steps in README
+- [x] 6 new tests (5 tenant-context, 1 reserved slugs); full suite 126/126 passing
+      (in-memory SQLite for the database, real Redis for the connectivity test)
+- [x] Registration, authentication and health-check behaviour unchanged (their existing tests pass)
+- [x] Test suite on PostgreSQL (2026-12-14, see "PostgreSQL verification (Module 02)")
+- [ ] Production subdomains / custom domains (later; not configured)
+
+### Module 02 completion - Roles, Permissions, Employees & Invitations
+
+Last verified: 2026-12-13 on branch `feat/module-2-auth-org` (not committed)
+
+#### Role management
+
+- [x] Existing `MembershipRole` (ADMIN, AGENT, CUSTOMER) reused; no new role system, no SUPER_ADMIN,
+      User model unchanged
+- [x] `EMPLOYEE_ROLES` (ADMIN, AGENT): the only roles assignable through invitations and employee APIs
+- [x] Role changes validated against those choices; customers can't be given staff roles (their
+      memberships are invisible to employee endpoints → 404)
+- [x] Only Company Admins change roles; agents can't promote themselves (403)
+- [x] Last active Company Admin (active membership **and** active account) can't be demoted or
+      deactivated (400); changes lock the organisation row (`SELECT ... FOR UPDATE`) so concurrent
+      demotions can't both pass
+
+#### Permissions (`apps/organizations/permissions.py`)
+
+- [x] `IsOrganizationMember`, `IsOrganizationStaff`, `IsOrganizationAdmin`, `IsOrganizationAgent`,
+      `IsOrganizationCustomer`
+- [x] Require authentication (401), the organisation from `OrganizationContextMixin` (inactive → 404)
+      and an active membership in it (403)
+- [x] Membership looked up once per request, cached as `request.membership` (query count tested)
+- [x] `is_staff` / `is_superuser` grant no tenant access (tested with a superuser)
+- [x] A role in one organisation grants nothing in another (tested)
+- [x] Object-level check on `organization_id` as a safety net (tested with an unscoped view)
+
+#### Data isolation
+
+- [x] `OrganizationScopedMixin` (extends the existing `OrganizationContextMixin`, not a copy):
+      `get_queryset()` always filters by `request.organization`
+- [x] Employee and invitation querysets scoped; other organisations' IDs → 404, their routes → 403
+- [x] Organisation never taken from the request body; set from the URL context on create
+- [x] README documents the rules for future ticket querysets, including the extra ownership filter
+      for customer-owned records
+
+#### Invitations
+
+- [x] `Invitation` model: organization, email, role, invited_by, token_digest, status, expires_at,
+      accepted_at, revoked_at, timestamps
+- [x] Constraints: one `PENDING` invitation per (organization, email) (partial unique index),
+      role ∈ {ADMIN, AGENT}, valid status, unique token digest
+- [x] Migration `organizations.0002_invitation` (new table only) reviewed with `sqlmigrate` and
+      applied to PostgreSQL; `makemigrations --check` clean
+- [x] Only active Company Admins invite (agents and customers → 403)
+- [x] Emails normalised; members of the organisation (any role, active or not) and duplicate pending
+      invitations rejected; expired pending invitations don't block a new one
+- [x] Concurrent duplicate caught by the database constraint (tested by bypassing the app check)
+- [x] Accounts from other organisations can be invited; no user or membership created before acceptance
+- [x] Token: `secrets.token_urlsafe(32)`, only the SHA-256 digest stored; never in responses, logs or admin
+- [x] 72-hour expiry (`INVITATION_TIMEOUT`); email sent after commit via Django's mail API
+      (console backend locally); templates `invitation_subject.txt` / `invitation_body.txt`
+- [x] List (newest first, `?status=` filter, paginated), resend (new token, old one invalid,
+      expiry restarted), revoke; accepted/revoked invitations can't be resent or revoked
+- [x] Django admin: invitations visible read-only (token digest hidden, no add/change)
+
+#### Invitation acceptance - `POST /api/v1/invitations/accept/`
+
+- [x] New account: token + names + password + confirmation → active user (no staff/superuser),
+      membership, invitation ACCEPTED with `accepted_at`; can log in afterwards
+- [x] Existing account: JWT for the invited email + token → membership added, other memberships kept,
+      no duplicate user
+- [x] Wrong account → 403; existing account without JWT → 400 "log in"; already a member → 400
+- [x] Inactive/unverified account: not activated, password unchanged, its JWT rejected (401)
+- [x] Invalid, expired, revoked and reused tokens rejected; deactivated organisation → invalid
+- [x] Password confirmation and Django validators (including similarity to the invited email)
+- [x] One transaction, invitation row locked; re-checked under the lock (interleaved acceptance tested)
+- [x] Row-lock behaviour under real parallel requests on PostgreSQL (see "PostgreSQL verification" below)
+
+#### Employee management
+
+- [x] `GET/PATCH/POST /api/v1/organizations/<slug>/members/...`: list, detail, role, deactivate, reactivate
+- [x] Customers excluded; pagination (project default `PageNumberPagination`, 20 per page);
+      `?role=`, `?is_active=`, `?search=` (name, email); invalid filters → 400
+- [x] Deactivation changes the membership only: user stays active, other organisations unaffected,
+      access to this organisation lost on the next request
+- [x] Reactivation restores access with the previous role
+
+#### Rate limiting
+
+- [x] `invitation` (10/h per admin) on create and resend, shared counter; listing/revoking use `user`
+- [x] New `invitation_accept` scope (10/h, per IP for anonymous requests)
+- [x] Employee endpoints use the existing `user` scope; existing scopes unchanged
+
+#### Documentation & verification
+
+- [x] drf-spectacular: all 9 new endpoints with request/response schemas, filters, pagination, auth,
+      permission notes and 400/401/403/404/429 responses; `spectacular --validate --fail-on-warn` passes
+- [x] README: roles & permissions, data isolation, employee API, invitations, rate limits
+- [x] Registration password checks now share `_validate_new_password()` with acceptance (behaviour unchanged)
+- [x] 47 new tests (permissions 7, employees 12, invitations 17, acceptance 11); full suite **173/173**
+      (in-memory SQLite for the database, real Redis for the connectivity test)
+- [x] `manage.py check` clean
+- [x] Test suite on PostgreSQL (see "PostgreSQL verification" below)
+- [ ] Live HTTP test against PostgreSQL (not run: it would create real rows in `deskflow_db`)
+
+#### Known limitations
+
+- Invitations stay valid if the admin who sent them is later deactivated (other admins can revoke them)
+- Deactivated employees are reactivated, not re-invited (re-inviting a member is rejected)
+- Stored `EXPIRED` status is updated lazily (listing, inviting, resending); expiry itself is
+  enforced from `expires_at`. A periodic Celery task could do this later
+- Access tokens aren't revoked on membership deactivation; they don't need to be, because
+  membership is checked on every tenant request
+- Agents can't list employees yet; ticket assignment (Module 03) may need a staff directory for them
+
+### PostgreSQL verification (Module 02)
+
+Last verified: 2026-12-14 on PostgreSQL 19.0, branch `feat/module-2-auth-org` (not committed)
+
+- [x] Test database `test_deskflow_db` created by `postgres` with owner `deskflow_user`; tests run with
+      `python manage.py test --keepdb --noinput`. No role privileges changed (`deskflow_user` still has no
+      `CREATEDB`)
+- [x] All 33 migrations applied to the empty test database (including `organizations.0002_invitation`)
+- [x] Full suite on PostgreSQL: **178 passed, 0 skipped, 0 failed** (4 PostgreSQL-only concurrency tests ran)
+- [x] `test_deskflow_db` dropped by the user after verification; confirmed absent from the server
+      (2026-12-14). Recreate it as `postgres` before the next `--keepdb` run (see README, "Run the tests")
+- [x] Concurrent acceptance (two HTTP requests, separate threads and connections): one 201, one 400
+      "already been used"; one user, one membership. The loser waited on the invitation row lock
+      (`SELECT ... FOR UPDATE`), observed in `pg_stat_activity` as a ~0.5 s `transactionid` lock wait
+- [x] Concurrent last-admin changes (two admins demoting/deactivating each other): one succeeds, one
+      gets `LastActiveAdminError`; exactly one active admin remains. The loser waited ~0.5 s on the
+      organisation row lock (observed in `pg_stat_activity`)
+- [x] Simultaneous invitations to one email: both passed the application check; the partial unique
+      index rejected the second insert; one invitation, one email
+- [x] Acceptance failing after the account and membership were written: real rollback, no user or
+      membership left, invitation still `PENDING`, the same link works afterwards
+- [x] Tokens absent from logs (email failure traceback, 400 request log) and API responses (tested)
+- [x] `deskflow_db` untouched by the runs: row counts and PostgreSQL insert/update/delete counters
+      identical before and after for all 15 tables
+- [x] `check`, `makemigrations --check`, `migrate --check`, `spectacular --validate --fail-on-warn` pass
+
+### Remaining stages
+
+- [x] Employee invitations (above)
+- [x] Tenant identification (above)
+- [x] Tenant-level permissions (above)

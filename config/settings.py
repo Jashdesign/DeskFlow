@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 from pathlib import Path
 import environ
+from datetime import timedelta
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -36,17 +37,126 @@ DEBUG = env('DEBUG')
 
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=['localhost', '127.0.0.1'])
 
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ],
+
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
+
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+
+    # ScopedRateThrottle limits only views that set throttle_scope; views
+    # without one (health check, API docs) are never throttled. Anonymous
+    # requests are counted per client IP, authenticated ones per user.
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.ScopedRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'login': '5/minute',
+        'token_refresh': '30/minute',
+        'logout': '10/minute',
+        'password_reset': '5/hour',
+        'password_reset_confirm': '10/hour',
+        'registration': '5/hour',
+        'email_verification': '10/hour',
+        'user': '100/minute',
+        # Sending and resending employee invitations (per Company Admin).
+        'invitation': '10/hour',
+        'invitation_accept': '10/hour',
+    },
+
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'PAGE_SIZE': 20,
+
+    # Number of trusted reverse proxies in front of Django. With 0 the client
+    # IP is REMOTE_ADDR and X-Forwarded-For is ignored. DRF's default (None)
+    # trusts any X-Forwarded-For the client sends, which lets anyone bypass
+    # IP-based limits by faking the header.
+    'NUM_PROXIES': env.int('NUM_PROXIES', default=0),
+}
+
+SIMPLE_JWT = {
+
+    # Token expiry
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
+
+    # Refresh token rotation
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
+
+    # Authentication
+    'AUTH_HEADER_TYPES': ('Bearer',),
+
+    # Signing
+    'SIGNING_KEY': env('JWT_SIGNING_KEY'),
+
+    # User identification
+    'USER_ID_FIELD': 'id',
+    'USER_ID_CLAIM': 'user_id',
+
+    # Update last login timestamp
+    'UPDATE_LAST_LOGIN': True,
+}
+
+# API documentation (drf-spectacular)
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'DeskFlow API',
+    'DESCRIPTION': (
+        'REST API for DeskFlow, a multi-tenant customer support platform.\n\n'
+        '**Authentication:** obtain tokens from `POST /api/v1/auth/login/`, then '
+        'send the access token as `Authorization: Bearer <access>`. Access tokens '
+        'last 15 minutes; use `POST /api/v1/auth/refresh/` to get a new one.'
+    ),
+    'VERSION': '1.0.0',
+    'SERVE_INCLUDE_SCHEMA': False,
+    # Separate request/response schemas, so write-only fields such as
+    # passwords are never shown in response bodies.
+    'COMPONENT_SPLIT_REQUEST': True,
+    'SCHEMA_PATH_PREFIX': r'/api/v[0-9]+',
+}
+
+# The console backend prints emails, including password-reset links, to the
+# terminal. Development only: set a real EMAIL_BACKEND in production.
+EMAIL_BACKEND = env(
+    'EMAIL_BACKEND',
+    default='django.core.mail.backends.console.EmailBackend',
+)
+DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default='DeskFlow <no-reply@deskflow.local>')
+
+# Reset links expire after 1 hour (Django's default is 3 days).
+PASSWORD_RESET_TIMEOUT = 60 * 60
+# Reset emails link to <FRONTEND_URL>/reset-password/<uid>/<token>/
+FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:3000')
+
+# Company Admin email-verification links expire after 24 hours.
+EMAIL_VERIFICATION_TIMEOUT = 60 * 60 * 24
+# Employee invitations link to <FRONTEND_URL>/accept-invitation/<token>/ and
+# expire after 72 hours.
+INVITATION_TIMEOUT = 60 * 60 * 72
+# "{slug}" is replaced with the organisation's slug, e.g. https://{slug}.example.com
+ORGANIZATION_PORTAL_URL = env('ORGANIZATION_PORTAL_URL', default='http://localhost:3000/{slug}')
 
 # Application definition
 
 INSTALLED_APPS = [
+    # Django apps
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+
+    # Third-party apps
     'rest_framework',
+    'rest_framework_simplejwt.token_blacklist',
+    'drf_spectacular',
+
+    # DeskFlow apps
     'apps.accounts.apps.AccountsConfig',
     'apps.organizations.apps.OrganizationsConfig',
     'apps.tickets.apps.TicketsConfig',
@@ -101,6 +211,15 @@ DATABASES = {
             # unreachable, so /api/health/ can report the problem quickly.
             'connect_timeout': 5,
         },
+    }
+}
+
+# Cache (Redis): holds the API rate-limit counters so that every Django process
+# shares them. Database 1 keeps cache keys apart from Celery (database 0, later).
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': env('REDIS_CACHE_URL', default='redis://127.0.0.1:6379/1'),
     }
 }
 
