@@ -1,0 +1,265 @@
+from datetime import timedelta
+
+from django.test import SimpleTestCase
+from django.urls import reverse
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
+
+from .helpers import (
+    LOGIN_URL,
+    LOGOUT_URL,
+    ME_URL,
+    PASSWORD,
+    PASSWORD_RESET_CONFIRM_URL,
+    PASSWORD_RESET_URL,
+    REFRESH_URL,
+    AuthAPITestCase,
+    User,
+)
+
+INVALID_CREDENTIALS = {"detail": "No active account found with the given credentials"}
+
+
+def expired(token):
+    """Return ``token`` re-signed with an expiry time in the past."""
+    token.set_exp(lifetime=-timedelta(seconds=1))
+    return str(token)
+
+
+class AuthUrlTests(SimpleTestCase):
+    def test_url_names_resolve_to_the_documented_paths(self):
+        for name, path in (
+            ("token-login", LOGIN_URL),
+            ("token-refresh", REFRESH_URL),
+            ("token-logout", LOGOUT_URL),
+            ("password-reset", PASSWORD_RESET_URL),
+            ("password-reset-confirm", PASSWORD_RESET_CONFIRM_URL),
+            ("current-user", ME_URL),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(reverse(name), path)
+
+
+class LoginTests(AuthAPITestCase):
+    def test_valid_credentials_return_an_access_and_refresh_token(self):
+        response = self.login()
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(set(data), {"access", "refresh"})
+        self.assertEqual(AccessToken(data["access"])["user_id"], str(self.user.pk))
+        self.assertEqual(RefreshToken(data["refresh"])["user_id"], str(self.user.pk))
+
+    def test_login_updates_last_login(self):
+        self.assertIsNone(self.user.last_login)
+        self.login()
+        self.user.refresh_from_db()
+        self.assertIsNotNone(self.user.last_login)
+
+    def test_invalid_password_is_rejected(self):
+        response = self.login(password="WrongPassword@123")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), INVALID_CREDENTIALS)
+
+    def test_unknown_email_gets_the_same_response_as_a_wrong_password(self):
+        response = self.login(email="nobody@deskflow.com")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), INVALID_CREDENTIALS)
+
+    def test_inactive_user_is_rejected(self):
+        self.user.is_active = False
+        self.user.save()
+
+        response = self.login()
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), INVALID_CREDENTIALS)
+
+    def test_email_is_matched_case_insensitively(self):
+        for email in ("TEST@DESKFLOW.COM", "Test@DeskFlow.com", "  test@deskflow.com  "):
+            with self.subTest(email=email):
+                response = self.login(email=email)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(RefreshToken(response.json()["refresh"])["user_id"], str(self.user.pk))
+
+    def test_missing_fields_are_rejected(self):
+        response = self.client.post(LOGIN_URL, {}, format="json")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(set(response.json()), {"email", "password"})
+
+
+class TokenRefreshTests(AuthAPITestCase):
+    def refresh(self, token):
+        return self.client.post(REFRESH_URL, {"refresh": token}, format="json")
+
+    def test_valid_refresh_token_returns_new_access_and_rotated_refresh_token(self):
+        tokens = self.get_tokens()
+
+        response = self.refresh(tokens["refresh"])
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(set(data), {"access", "refresh"})
+        self.assertNotEqual(data["refresh"], tokens["refresh"])
+        self.use_access_token(data["access"])
+        self.assertEqual(self.client.get(ME_URL).status_code, 200)
+
+    def test_old_refresh_token_is_blacklisted_after_rotation(self):
+        old_refresh = self.get_tokens()["refresh"]
+        self.assertEqual(self.refresh(old_refresh).status_code, 200)
+
+        response = self.refresh(old_refresh)
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"detail": "Token is blacklisted", "code": "token_not_valid"})
+        self.assertTrue(
+            BlacklistedToken.objects.filter(token__jti=RefreshToken(old_refresh, verify=False)["jti"]).exists()
+        )
+
+    def test_rotated_refresh_token_works(self):
+        first = self.refresh(self.get_tokens()["refresh"]).json()
+
+        second = self.refresh(first["refresh"])
+
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(set(second.json()), {"access", "refresh"})
+
+    def test_expired_refresh_token_is_rejected(self):
+        response = self.refresh(expired(RefreshToken.for_user(self.user)))
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"detail": "Token is expired", "code": "token_not_valid"})
+
+    def test_blacklisted_refresh_token_is_rejected(self):
+        refresh = self.get_tokens()["refresh"]
+        RefreshToken(refresh).blacklist()
+
+        response = self.refresh(refresh)
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["detail"], "Token is blacklisted")
+
+    def test_malformed_token_is_rejected(self):
+        response = self.refresh("not-a-jwt")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["code"], "token_not_valid")
+
+    def test_access_token_cannot_be_used_as_a_refresh_token(self):
+        response = self.refresh(self.get_tokens()["access"])
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["detail"], "Token has wrong type")
+
+    def test_inactive_user_cannot_refresh(self):
+        refresh = self.get_tokens()["refresh"]
+        self.user.is_active = False
+        self.user.save()
+
+        response = self.refresh(refresh)
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"detail": "No active account found for the given token."})
+
+    def test_deleted_user_gets_401_not_500(self):
+        refresh = self.get_tokens()["refresh"]
+        self.user.delete()
+
+        response = self.refresh(refresh)
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"detail": "No active account found for the given token."})
+
+
+class LogoutTests(AuthAPITestCase):
+    def setUp(self):
+        super().setUp()
+        self.tokens = self.get_tokens()
+
+    def logout(self, refresh):
+        return self.client.post(LOGOUT_URL, {"refresh": refresh}, format="json")
+
+    def refresh_works(self, refresh):
+        return self.client.post(REFRESH_URL, {"refresh": refresh}, format="json").status_code == 200
+
+    def test_successful_logout_blacklists_the_refresh_token(self):
+        self.use_access_token(self.tokens["access"])
+
+        response = self.logout(self.tokens["refresh"])
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"detail": "Successfully logged out."})
+        jti = RefreshToken(self.tokens["refresh"], verify=False)["jti"]
+        self.assertTrue(BlacklistedToken.objects.filter(token__jti=jti).exists())
+        self.client.credentials()
+        self.assertFalse(self.refresh_works(self.tokens["refresh"]))
+
+    def test_logout_requires_an_access_token(self):
+        response = self.logout(self.tokens["refresh"])
+
+        self.assertEqual(response.status_code, 401)
+        self.assertFalse(BlacklistedToken.objects.exists())
+
+    def test_invalid_refresh_token_is_rejected(self):
+        self.use_access_token(self.tokens["access"])
+
+        response = self.logout("not-a-jwt")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"refresh": ["Token is invalid"]})
+
+    def test_already_blacklisted_refresh_token_is_rejected(self):
+        self.use_access_token(self.tokens["access"])
+        self.assertEqual(self.logout(self.tokens["refresh"]).status_code, 200)
+
+        response = self.logout(self.tokens["refresh"])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"refresh": ["Token is blacklisted"]})
+
+    def test_expired_refresh_token_is_rejected(self):
+        self.use_access_token(self.tokens["access"])
+
+        response = self.logout(expired(RefreshToken.for_user(self.user)))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"refresh": ["Token is expired"]})
+
+    def test_access_token_is_not_accepted_as_the_refresh_token(self):
+        self.use_access_token(self.tokens["access"])
+
+        response = self.logout(self.tokens["access"])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"refresh": ["Token has wrong type"]})
+
+    def test_missing_refresh_token_is_rejected(self):
+        self.use_access_token(self.tokens["access"])
+
+        response = self.client.post(LOGOUT_URL, {}, format="json")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("refresh", response.json())
+
+    def test_cannot_blacklist_another_users_refresh_token(self):
+        User.objects.create_user(email="other@deskflow.com", password=PASSWORD)
+        other_tokens = self.get_tokens(email="other@deskflow.com")
+        self.use_access_token(self.tokens["access"])
+
+        response = self.logout(other_tokens["refresh"])
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json(), {"detail": "This refresh token does not belong to you."})
+        self.assertFalse(BlacklistedToken.objects.exists())
+        self.client.credentials()
+        self.assertTrue(self.refresh_works(other_tokens["refresh"]))
+
+    def test_access_token_stays_valid_until_it_expires(self):
+        """Documented behaviour: logout revokes the refresh token only."""
+        self.use_access_token(self.tokens["access"])
+        self.assertEqual(self.logout(self.tokens["refresh"]).status_code, 200)
+
+        self.assertEqual(self.client.get(ME_URL).status_code, 200)

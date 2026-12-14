@@ -1,0 +1,17 @@
+{% autoescape off %}Hello {{ user.first_name }},
+
+Thanks for registering {{ organization.name }} on DeskFlow.
+
+Please verify your email address to activate your Company Admin account:
+
+{{ verification_url }}
+
+This link expires in {{ expiry_hours }} hours and can be used only once.
+
+Once verified, you can log in and reach your organisation's portal at:
+{{ organization.portal_url }}
+
+If you didn't register, you can ignore this email.
+
+The DeskFlow team
+{% endautoescape %}

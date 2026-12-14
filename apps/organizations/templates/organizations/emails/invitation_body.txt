@@ -1,0 +1,16 @@
+{% autoescape off %}Hello,
+
+{% if invited_by %}{{ invited_by.get_full_name|default:invited_by.email }} has invited you{% else %}You have been invited{% endif %} to join {{ organization.name }} on DeskFlow as a {{ invitation.get_role_display }}.
+
+Accept the invitation here:
+
+{{ accept_url }}
+
+If you already have a DeskFlow account with this email address, log in to accept. Otherwise you'll be asked to set up your account.
+
+This link expires in {{ expiry_hours }} hours and can be used only once.
+
+If you weren't expecting this invitation, you can ignore this email.
+
+The DeskFlow team
+{% endautoescape %}
