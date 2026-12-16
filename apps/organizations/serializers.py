@@ -21,7 +21,7 @@ PHONE_SEPARATORS = re.compile(r"[\s().-]")
 PHONE_NUMBER = re.compile(r"\+?\d{7,15}")
 
 
-def _validate_new_password(password, confirm_password, user):
+def validate_new_password(password, confirm_password, user):
     """
     ``user`` is an unsaved User, so the similarity validator can compare the
     password against the person's name and email.
@@ -57,14 +57,14 @@ class CompanyRegistrationSerializer(serializers.Serializer):
     """Validates a company sign-up and represents the resulting admin Membership."""
 
     company_name = serializers.CharField(max_length=255, write_only=True)
-    company_email = serializers.EmailField(write_only=True)
+    company_email = serializers.EmailField(max_length=254, write_only=True)
     contact_number = serializers.CharField(
         max_length=30, required=False, allow_blank=True, write_only=True
     )
     website = serializers.URLField(max_length=200, required=False, allow_blank=True, write_only=True)
     admin_first_name = serializers.CharField(max_length=150, write_only=True)
     admin_last_name = serializers.CharField(max_length=150, write_only=True)
-    admin_email = serializers.EmailField(write_only=True)
+    admin_email = serializers.EmailField(max_length=254, write_only=True)
     password = serializers.CharField(
         write_only=True, trim_whitespace=False, style={"input_type": "password"}
     )
@@ -104,7 +104,7 @@ class CompanyRegistrationSerializer(serializers.Serializer):
             first_name=attrs["admin_first_name"],
             last_name=attrs["admin_last_name"],
         )
-        _validate_new_password(attrs["password"], attrs.pop("confirm_password"), admin)
+        validate_new_password(attrs["password"], attrs.pop("confirm_password"), admin)
         return attrs
 
     def create(self, validated_data):
@@ -244,7 +244,7 @@ class InvitationAcceptSerializer(serializers.Serializer):
         new_user = User(
             email=invitation.email, first_name=attrs["first_name"], last_name=attrs["last_name"]
         )
-        _validate_new_password(attrs["password"], attrs.pop("confirm_password"), new_user)
+        validate_new_password(attrs["password"], attrs.pop("confirm_password"), new_user)
         return attrs
 
     def create(self, validated_data):

@@ -2,7 +2,7 @@
 
 Legend: `[x]` done **and verified** · `[ ]` not done / not verified
 
-Last verified: 2026-12-14
+Last verified: 2026-12-16
 
 ---
 
@@ -441,3 +441,119 @@ Last verified: 2026-12-14 on PostgreSQL 19.0, branch `feat/module-2-auth-org` (n
 - [x] Employee invitations (above)
 - [x] Tenant identification (above)
 - [x] Tenant-level permissions (above)
+
+---
+
+## Module 03 - Customer Onboarding & Ticket Management
+
+Branch `feat/module-3-customer-ticket-management` (not committed). Verified 2026-12-16 on PostgreSQL 19.0.
+
+### Stage 03.1 / 03.2 - Design, models and ticket numbers
+
+- [x] Models: `Category`, `Ticket`, `TicketComment`, `TicketAttachment`, `TicketHistory` (migration
+      `tickets.0001_initial`), with database constraints for unique numbers per organisation, unique
+      category names per organisation (case-insensitive), valid status/priority/event values
+- [x] Deletion rules: organisation deletion removes all ticket data; `RESTRICT` stops direct deletion of
+      customers, comment authors, uploaders and categories in use; `SET_NULL` on assignee and history actor
+- [x] `allocate_ticket_number()`: organisation row lock + `MAX(number) + 1`; no duplicates, no gaps from
+      rolled-back tickets, organisations don't block each other (PostgreSQL tests with `pg_blocking_pids`)
+
+### Stage A - Categories
+
+- [x] `GET/POST organizations/<slug>/categories/`, `PATCH/DELETE .../categories/<id>/` (list: admins and
+      agents, including inactive; changes: admins)
+- [x] Names trimmed, unique per organisation ignoring case; concurrent duplicates stopped by the constraint
+      (`IntegrityError` → 400); deleting a category used by a ticket → 400
+- [x] `GET public/<slug>/categories/`: no authentication, active categories, `id` and `name` only
+
+### Stage B - Staff tickets
+
+- [x] `GET tickets/`, `GET/PATCH tickets/<number>/` for active admins and agents
+- [x] Ordered by latest activity; filters `status`, `priority`, `category`, `assigned_to`, `unassigned`
+      (validated by a serializer, no django-filter) and `search` (subject, customer name, email)
+- [x] PATCH changes only `status`, `priority`, `category`, `assigned_to`; other fields ignored
+- [x] Assignees: active `ADMIN`/`AGENT` membership and active account in the same organisation;
+      categories: active and same organisation
+- [x] History for every real change (old/new value, actor); no entries for repeated values
+- [x] Fixed query counts (list 5, detail 7), checked with `assertNumQueries`
+
+### Stage C - Customer portal
+
+- [x] `POST/GET public/<slug>/tickets/`, `GET tickets/<number>/`, `POST .../close/`, `POST .../reopen/`
+- [x] First ticket creates the `CUSTOMER` membership in the ticket's transaction; active customer
+      membership reused; staff and deactivated customers → 403; deactivated memberships never reactivated
+- [x] Customers see only `customer == request.membership`; other tickets → 404; no internal notes, their
+      files, assignee, priority or history; staff emails hidden
+- [x] Close: any status except `CLOSED`; reopen: `RESOLVED` → `OPEN` only; both recorded in history
+
+### Stage D - Visitor ticket requests (`TicketSubmission`, migration `tickets.0002_ticketsubmission`)
+
+- [x] `POST public/<slug>/ticket-submissions/`: always `202`; stores the request and emails a 24-hour link
+      (portal URL + raw token); no user, membership or ticket; no files; email contains no visitor text
+- [x] 256-bit token, only the SHA-256 digest stored; never returned or logged
+- [x] At most 3 open requests per email and organisation, counted under the organisation row lock; extra
+      requests get the same `202` with nothing stored or sent
+- [x] `POST public/<slug>/ticket-submissions/confirm/` (JWT optional, `AllowAny`): request row locked,
+      one transaction; scenarios A (new account) to F (invalid/expired/used token) implemented and tested;
+      inactive accounts never activated; an invalid JWT → 401
+- [x] Races: same link twice, two requests for one new email, confirmation vs company registration, and
+      confirmation vs invitation acceptance all end with one user and a clean 400 for the loser
+- [x] Shared helpers: `hash_invitation_token` → `hash_token` (organizations/services.py) and
+      `_validate_new_password` → `validate_new_password` (organizations/serializers.py); all references updated
+
+### Stage E - Comments
+
+- [x] Staff `GET/POST organizations/<slug>/tickets/<number>/comments/` (replies and internal notes);
+      customer `GET/POST public/<slug>/tickets/<number>/comments/` (public replies only)
+- [x] No editing or deleting; author from the membership; every comment updates the ticket's activity time
+- [x] Customer reply: `WAITING_ON_CUSTOMER`/`RESOLVED` → `OPEN` (with history); `CLOSED` → 400
+
+### Stage F - Attachments
+
+- [x] Customer ticket creation and staff/customer comments; never anonymous; max 5 files, 10 MB each
+- [x] Allowed: pdf, png, jpg/jpeg, gif, txt, csv, docx, xlsx; extension and content checked (signatures,
+      DOCX/XLSX package parts, no NUL bytes in text); client MIME type and file name never trusted
+- [x] Stored as `ticket_attachments/<org id>/<uuid><ext>` under `MEDIA_ROOT` (git-ignored); no `MEDIA_URL`
+- [x] Authenticated downloads (`FileResponse`, `Content-Disposition: attachment`, `nosniff`): staff any file,
+      customers ticket-level and public-reply files only
+- [x] Files deleted when the ticket or comment transaction fails (tested for both)
+
+### Stage G - History
+
+- [x] `GET organizations/<slug>/tickets/<number>/history/`: staff only, oldest first, append-only (no write
+      endpoints); text snapshots stay readable after renames and deletions
+
+### Module 02 change
+
+- [x] `GET members/` and `GET members/<id>/` open to active agents (`IsOrganizationStaff`) so they can choose
+      assignees; role changes, deactivation, reactivation and invitations stay admin-only; customers still 403.
+      Resolves the Module 02 limitation "Agents can't list employees yet"
+
+### Rate limiting
+
+- [x] New scopes: `ticket_submission` 5/h (IP), `ticket_submission_confirm` 10/h (IP or user),
+      `ticket_create` 20/h (user); other ticket endpoints use `user`; existing scopes unchanged
+
+### Verification
+
+- [x] drf-spectacular: 16 new paths with request/response schemas, multipart uploads, binary downloads and
+      error responses; `spectacular --validate --fail-on-warn` passes
+- [x] Full suite on PostgreSQL (`config.settings`, `test_deskflow_db`, `--keepdb`): **276 passed, 0 skipped,
+      0 failed**, including all 15 PostgreSQL-only concurrency tests and the Redis connectivity test;
+      95 of them in `apps/tickets/tests/`
+- [x] Tokens and passwords absent from logs (email failure traceback, 400 request log) and responses (tested)
+- [x] PostgreSQL concurrency tests (11 ticket + 4 Module 02) passed 5 of 5 repeated runs; overlaps are forced
+      with thread barriers, not timing
+- [x] `tickets.0002_ticketsubmission` applied to `deskflow_db` after checking settings, database name,
+      `migrate --plan` and `sqlmigrate`; row counts of all existing tables unchanged (2 users, no
+      organisations, memberships or tickets)
+- [x] `check`, `makemigrations --check`, `migrate --check` pass
+
+### Known limitations
+
+- No virus scanning and no cloud storage; attachments live on the local disk (a container needs a volume
+  for `media/`)
+- Django reads an upload before the 10 MB check: cap the request body size at the reverse proxy
+- Expired and unconfirmed `TicketSubmission` rows are not deleted yet (a periodic Celery task could do it)
+- Customers can't add files to a visitor request; they can add them in a reply after confirming
+- No notifications to staff or customers about new tickets or replies (later module)

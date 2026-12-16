@@ -66,6 +66,11 @@ REST_FRAMEWORK = {
         # Sending and resending employee invitations (per Company Admin).
         'invitation': '10/hour',
         'invitation_accept': '10/hour',
+        # Anonymous ticket requests (per IP) and their confirmation links.
+        'ticket_submission': '5/hour',
+        'ticket_submission_confirm': '10/hour',
+        # Tickets opened by logged-in customers (per user).
+        'ticket_create': '20/hour',
     },
 
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
@@ -117,6 +122,11 @@ SPECTACULAR_SETTINGS = {
     # passwords are never shown in response bodies.
     'COMPONENT_SPLIT_REQUEST': True,
     'SCHEMA_PATH_PREFIX': r'/api/v[0-9]+',
+    # Invitations and tickets both have a "status" field.
+    'ENUM_NAME_OVERRIDES': {
+        'InvitationStatusEnum': 'apps.organizations.models.InvitationStatus',
+        'TicketStatusEnum': 'apps.tickets.models.TicketStatus',
+    },
 }
 
 # The console backend prints emails, including password-reset links, to the
@@ -139,6 +149,14 @@ EMAIL_VERIFICATION_TIMEOUT = 60 * 60 * 24
 INVITATION_TIMEOUT = 60 * 60 * 72
 # "{slug}" is replaced with the organisation's slug, e.g. https://{slug}.example.com
 ORGANIZATION_PORTAL_URL = env('ORGANIZATION_PORTAL_URL', default='http://localhost:3000/{slug}')
+# Ticket requests from visitors link to <portal URL>/confirm-request/<token>/
+# and expire after 24 hours.
+TICKET_SUBMISSION_TIMEOUT = 60 * 60 * 24
+
+# Uploaded ticket attachments. There is deliberately no MEDIA_URL: files are
+# never served publicly, only through the authenticated download endpoints.
+MEDIA_ROOT = BASE_DIR / 'media'
+TICKET_ATTACHMENT_MAX_SIZE = 10 * 1024 * 1024
 
 # Application definition
 

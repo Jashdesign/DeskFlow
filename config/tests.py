@@ -102,6 +102,22 @@ class ApiDocumentationTests(TestCase):
             "/api/v1/organizations/{organization_slug}/invitations/{invitation_id}/resend/",
             "/api/v1/organizations/{organization_slug}/invitations/{invitation_id}/revoke/",
             "/api/v1/invitations/accept/",
+            "/api/v1/organizations/{organization_slug}/categories/",
+            "/api/v1/organizations/{organization_slug}/categories/{category_id}/",
+            "/api/v1/organizations/{organization_slug}/tickets/",
+            "/api/v1/organizations/{organization_slug}/tickets/{ticket_number}/",
+            "/api/v1/organizations/{organization_slug}/tickets/{ticket_number}/comments/",
+            "/api/v1/organizations/{organization_slug}/tickets/{ticket_number}/history/",
+            "/api/v1/organizations/{organization_slug}/tickets/{ticket_number}/attachments/{attachment_id}/",
+            "/api/v1/public/{organization_slug}/categories/",
+            "/api/v1/public/{organization_slug}/ticket-submissions/",
+            "/api/v1/public/{organization_slug}/ticket-submissions/confirm/",
+            "/api/v1/public/{organization_slug}/tickets/",
+            "/api/v1/public/{organization_slug}/tickets/{ticket_number}/",
+            "/api/v1/public/{organization_slug}/tickets/{ticket_number}/close/",
+            "/api/v1/public/{organization_slug}/tickets/{ticket_number}/reopen/",
+            "/api/v1/public/{organization_slug}/tickets/{ticket_number}/comments/",
+            "/api/v1/public/{organization_slug}/tickets/{ticket_number}/attachments/{attachment_id}/",
             "/api/health/",
         ):
             self.assertIn(path, paths)
@@ -124,6 +140,15 @@ class ApiDocumentationTests(TestCase):
         members = paths["/api/v1/organizations/{organization_slug}/members/"]["get"]
         self.assertEqual(members["security"], [{"jwtAuth": []}])
         self.assertEqual(paths["/api/v1/invitations/accept/"]["post"]["security"], [{"jwtAuth": []}, {}])
+        # Customer portal: tickets need a token, the visitor form doesn't, and
+        # confirming a visitor's request works with or without one.
+        public = "/api/v1/public/{organization_slug}/"
+        self.assertEqual(paths[public + "tickets/"]["post"]["security"], [{"jwtAuth": []}])
+        self.assertEqual(paths[public + "categories/"]["get"]["security"], [{}])
+        self.assertEqual(paths[public + "ticket-submissions/"]["post"]["security"], [{}])
+        self.assertEqual(
+            paths[public + "ticket-submissions/confirm/"]["post"]["security"], [{"jwtAuth": []}, {}]
+        )
 
     def test_swagger_ui_is_served(self):
         response = self.client.get("/api/docs/")

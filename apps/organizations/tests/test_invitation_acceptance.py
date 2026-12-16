@@ -208,7 +208,7 @@ class InvitationAcceptanceTests(TenantAPITestCase):
         token = "token-for-a-current-agent"
         Invitation.objects.create(
             organization=self.abc, email="agent@abc.com", role="ADMIN",
-            token_digest=services.hash_invitation_token(token),
+            token_digest=services.hash_token(token),
             expires_at=timezone.now() + timedelta(days=1),
         )
         self.authenticate(self.abc_agent.user)

@@ -18,7 +18,7 @@ from apps.accounts.views import NOT_AUTHENTICATED_401, TOO_MANY_REQUESTS_429
 from . import services
 from .mixins import OrganizationScopedMixin
 from .models import EMPLOYEE_ROLES, Invitation, Membership
-from .permissions import IsOrganizationAdmin
+from .permissions import IsOrganizationAdmin, IsOrganizationStaff
 from .serializers import (
     EMAIL_UNAVAILABLE,
     REGISTRATION_SUCCESS,
@@ -39,6 +39,10 @@ INVITATIONS_TAG = "invitations"
 ADMIN_ONLY = (
     "\n\n**Access:** JWT access token and an active `ADMIN` membership in the "
     "organization named by `organization_slug`."
+)
+STAFF_ONLY = (
+    "\n\n**Access:** JWT access token and an active `ADMIN` or `AGENT` membership "
+    "in the organization named by `organization_slug`."
 )
 
 FORBIDDEN_403 = OpenApiResponse(
@@ -72,6 +76,15 @@ ADMIN_ERRORS = {
     403: FORBIDDEN_403,
     404: NOT_FOUND_404,
     429: TOO_MANY_REQUESTS_429,
+}
+
+STAFF_ERRORS = {
+    **ADMIN_ERRORS,
+    403: OpenApiResponse(
+        response=DetailSerializer,
+        description="Not an active member of this organization, or a customer.",
+        examples=FORBIDDEN_403.examples,
+    ),
 }
 
 
@@ -201,7 +214,9 @@ class EmailVerificationView(GenericAPIView):
             "Company Admins and Support Agents of the organization, active and "
             "deactivated. Customers are never included. Paginated (20 per page)."
             "\n\n`search` matches first name, last name and email (all words must match)."
-            + ADMIN_ONLY
+            " Support Agents can read the list to choose ticket assignees; changing "
+            "employees stays with Company Admins."
+            + STAFF_ONLY
         ),
         parameters=[EmployeeFilterSerializer],
         responses={
@@ -210,20 +225,21 @@ class EmailVerificationView(GenericAPIView):
                 description="Invalid filter value.",
                 examples=[OpenApiExample("Bad role", value={"role": ['"CUSTOMER" is not a valid choice.']})],
             ),
-            **ADMIN_ERRORS,
+            **STAFF_ERRORS,
         },
     ),
     retrieve=extend_schema(
         tags=[EMPLOYEES_TAG],
         summary="Get an employee",
-        description="One employee membership of the organization." + ADMIN_ONLY,
-        responses={200: EmployeeSerializer, **ADMIN_ERRORS},
+        description="One employee membership of the organization." + STAFF_ONLY,
+        responses={200: EmployeeSerializer, **STAFF_ERRORS},
     ),
 )
 class EmployeeViewSet(OrganizationScopedMixin, ListModelMixin, RetrieveModelMixin, GenericViewSet):
     """
-    Employee management for Company Admins. Records are Memberships with an
-    employee role; deactivating one never touches the user's account.
+    Employee management for Company Admins; Support Agents may only read the
+    list. Records are Memberships with an employee role; deactivating one
+    never touches the user's account.
     """
 
     queryset = (
@@ -238,6 +254,12 @@ class EmployeeViewSet(OrganizationScopedMixin, ListModelMixin, RetrieveModelMixi
     lookup_value_converter = "int"
     filter_backends = [SearchFilter]
     search_fields = ["user__first_name", "user__last_name", "user__email"]
+
+    def get_permissions(self):
+        # Agents need the employee list to pick ticket assignees.
+        if self.action in ("list", "retrieve"):
+            return [IsOrganizationStaff()]
+        return super().get_permissions()
 
     def get_queryset(self):
         employees = super().get_queryset()

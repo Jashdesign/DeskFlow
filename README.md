@@ -5,10 +5,13 @@ Django REST Framework. Organisations will be able to manage support tickets,
 agents, customers, notifications, automation rules and reports from a single
 REST API.
 
-> **Status:** Module 01 (project setup) and Module 02 (authentication &
-> organisation management) are complete: JWT authentication, company
-> registration, rate limiting, tenant identification, role-based permissions,
-> employee management and employee invitations.
+> **Status:** Modules 01 (project setup), 02 (authentication & organisation
+> management) and 03 (customer onboarding & ticket management) are complete:
+> JWT authentication, company registration, rate limiting, tenant
+> identification, role-based permissions, employees and invitations, ticket
+> categories, the staff ticket queue, the customer portal, visitor ticket
+> requests with email confirmation, comments, internal notes, attachments and
+> ticket history.
 > See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
 ---
@@ -51,7 +54,17 @@ DeskFlow/
 │   │   ├── templates/organizations/emails/
 │   │   └── tests/                   # Models, registration, tenant context, permissions,
 │   │                                # employees, invitations, invitation acceptance
-│   ├── tickets/         # Support tickets         (later module)
+│   ├── tickets/         # Categories, tickets, comments, attachments, history, visitor requests
+│   │   ├── models.py                # Category, Ticket, TicketComment, TicketAttachment,
+│   │   │                            # TicketHistory, TicketSubmission
+│   │   ├── services.py              # Numbering, creation, updates, comments, files, onboarding
+│   │   ├── validators.py            # Attachment type and content checks
+│   │   ├── serializers.py           # Staff and customer representations, input validation
+│   │   ├── emails.py                # Request-confirmation email
+│   │   ├── views.py, urls.py        # /api/v1/organizations/<slug>/..., /api/v1/public/<slug>/...
+│   │   ├── templates/tickets/emails/
+│   │   └── tests/                   # Models, numbering, categories, staff/customer tickets,
+│   │                                # onboarding, attachments, PostgreSQL concurrency
 │   ├── notifications/   # Notifications           (later module)
 │   ├── automation/      # Automation rules        (later module)
 │   └── reporting/       # Reports & analytics     (later module)
@@ -212,14 +225,20 @@ writes to `deskflow_db`. Choose one of these setups:
   python manage.py test --keepdb --noinput
   ```
 
-  To remove it, run `DROP DATABASE test_deskflow_db;` as `postgres`. Create
-  it again before the next test run.
+  With `--keepdb`, Django applies new migrations to the kept database
+  automatically. To remove it, run `DROP DATABASE test_deskflow_db;` as
+  `postgres`. Create it again before the next test run.
 
 Without either setup, Django stops with `permission denied to create database`.
 
-`apps/organizations/tests/test_postgresql_concurrency.py` checks row locks and
-rollbacks with real concurrent transactions. It runs only on PostgreSQL and
-is skipped elsewhere.
+`apps/organizations/tests/test_postgresql_concurrency.py` and
+`apps/tickets/tests/test_postgresql_concurrency.py` check row locks,
+constraints and rollbacks with real concurrent transactions (separate
+threads, each with its own connection). They run only on PostgreSQL and are
+skipped elsewhere, so run the suite on PostgreSQL before merging.
+
+Attachment tests write files to a temporary folder per test, removed
+afterwards; they never touch `media/`.
 
 API tests count rate limits in local memory, so they don't depend on Redis or
 touch its data. One test (`config.tests.RedisCacheTests`) checks the real
@@ -418,9 +437,9 @@ now.
 | User type | Stored as | Can do |
 |---|---|---|
 | Platform Super Admin | `User.is_superuser` / `is_staff` | Django admin. **No** tenant API access unless they also hold a membership |
-| Company Admin | Membership `ADMIN` | Manage employees and invitations of their organisation |
-| Support Agent | Membership `AGENT` | Staff features (tickets, later). No employee management or invitations |
-| Customer | Membership `CUSTOMER` | Customer portal only (later). Never staff endpoints |
+| Company Admin | Membership `ADMIN` | Everything an agent can, plus employees, invitations and ticket categories |
+| Support Agent | Membership `AGENT` | Ticket queue: view, assign, update, reply, internal notes, history; read the employee list. No employee management, invitations or category changes |
+| Customer | Membership `CUSTOMER` | Customer portal: their own tickets only. Never staff endpoints |
 
 A user can hold a different role in each organisation. A role in one
 organisation grants nothing in another.
@@ -470,12 +489,12 @@ therefore gets `404`, as if it didn't exist. Overrides must build on
 `super().get_queryset()`.
 
 ```python
-# A future ticket view (Module 03)
-class TicketViewSet(OrganizationScopedMixin, ModelViewSet):
+# apps/tickets/views.py (simplified)
+class StaffTicketViewSet(OrganizationScopedMixin, ListModelMixin, RetrieveModelMixin, GenericViewSet):
     queryset = Ticket.objects.all()          # filtered by organization=request.organization
-    serializer_class = TicketSerializer
     permission_classes = [IsOrganizationStaff]
 
+class CategoryViewSet(OrganizationScopedMixin, ...):
     def perform_create(self, serializer):
         # The organisation comes from the URL, never from the request body.
         serializer.save(organization=self.organization)
@@ -491,16 +510,21 @@ Rules for future modules:
   validate that it belongs to the same organisation, e.g. an assignee must
   have an active `ADMIN`/`AGENT` membership in `request.organization`.
 - **Customer-owned records** need a second filter: a customer sees only
-  their own rows, e.g. `super().get_queryset().filter(customer=request.user)`
-  when `request.membership.role == "CUSTOMER"`. Organisation scoping alone
-  would show a customer every other customer's tickets.
+  their own rows. The customer portal filters by
+  `customer=request.membership` (the customer's membership in this
+  organisation), so another customer's ticket number gets `404`.
+  Organisation scoping alone would show a customer every other customer's
+  tickets.
 
 ---
 
 ## Employee management API
 
-Company Admins only (`IsOrganizationAdmin`). Base path
-`/api/v1/organizations/<organization_slug>/members/`.
+Base path `/api/v1/organizations/<organization_slug>/members/`. Listing and
+viewing employees is open to Company Admins and Support Agents
+(`IsOrganizationStaff`), so agents can choose ticket assignees. Role
+changes, deactivation, reactivation and invitations stay Company Admin only
+(`IsOrganizationAdmin`). Customers get `403`.
 
 | Method & path | Purpose |
 |---|---|
@@ -592,6 +616,144 @@ run out, so status filters are accurate.
   one after the other, and the second sees `ACCEPTED`. The unique
   (user, organization) constraint is the final guard against duplicate
   memberships.
+
+---
+
+## Tickets & customer portal
+
+Staff endpoints live under `/api/v1/organizations/<organization_slug>/`, the
+customer portal under `/api/v1/public/<organization_slug>/`. The organisation
+always comes from the slug in the URL; organisation, membership, customer,
+status, priority and assignee IDs are never taken from a customer's request.
+Tickets are addressed by their number, which counts 1, 2, 3, ... within each
+organisation.
+
+### Categories
+
+| Method & path | Who |
+|---|---|
+| `GET organizations/<slug>/categories/` | Admins and agents (active and inactive categories, paginated) |
+| `POST organizations/<slug>/categories/` | Admins |
+| `PATCH organizations/<slug>/categories/<category_id>/` | Admins (rename, `is_active`) |
+| `DELETE organizations/<slug>/categories/<category_id>/` | Admins; `400` if a ticket uses it (deactivate instead) |
+| `GET public/<slug>/categories/` | Anyone, no authentication; active categories, `id` and `name` only, not paginated |
+
+Names are trimmed (inner spaces collapsed) and unique per organisation,
+ignoring case. A database constraint backs the check, so two simultaneous
+requests can't both create "Billing" and "billing".
+
+### Staff ticket queue
+
+Active Company Admins and Support Agents (`IsOrganizationStaff`).
+
+| Method & path | Purpose |
+|---|---|
+| `GET tickets/` | Queue, most recently active first (any change or comment is activity); paginated |
+| `GET tickets/<number>/` | Ticket with customer, assignee, attachments, public replies **and internal notes** |
+| `PATCH tickets/<number>/` | Change `status`, `priority`, `category`, `assigned_to` (other fields are ignored) |
+| `GET/POST tickets/<number>/comments/` | List, or add a reply or internal note (`is_internal`) |
+| `GET tickets/<number>/history/` | Append-only change history |
+| `GET tickets/<number>/attachments/<attachment_id>/` | Download any file on the ticket |
+
+- Filters: `?status=`, `?priority=`, `?category=<id>`,
+  `?assigned_to=<membership id>`, `?unassigned=true|false`, and `?search=`
+  over the subject and the customer's first name, last name and email.
+  Invalid values get `400`.
+- Assignees must be active `ADMIN`/`AGENT` members (with an active account)
+  of the same organisation; categories must be active categories of it.
+  Any staff member can assign. Deactivating an employee keeps their existing
+  assignments.
+- Statuses: `OPEN`, `IN_PROGRESS`, `WAITING_ON_CUSTOMER`, `RESOLVED`,
+  `CLOSED`; staff can set any of them. Priorities: `LOW`, `MEDIUM` (default),
+  `HIGH`, `URGENT`.
+
+### Customer portal
+
+| Method & path | Purpose |
+|---|---|
+| `POST public/<slug>/tickets/` | Open a ticket (any logged-in user; JWT required) |
+| `GET public/<slug>/tickets/` | Your tickets in this organisation |
+| `GET public/<slug>/tickets/<number>/` | Your ticket, public replies and their files |
+| `POST public/<slug>/tickets/<number>/close/` | Close it (any status except `CLOSED`) |
+| `POST public/<slug>/tickets/<number>/reopen/` | `RESOLVED` → `OPEN` only |
+| `GET/POST public/<slug>/tickets/<number>/comments/` | Public replies |
+| `GET public/<slug>/tickets/<number>/attachments/<attachment_id>/` | Files on the ticket or on public replies |
+
+- A user's first ticket in an organisation creates their `CUSTOMER`
+  membership in the same transaction as the ticket. An existing active
+  customer membership is reused. Staff members of the organisation, and
+  customers whose membership was deactivated, get `403`; a deactivated
+  membership is never reactivated.
+- Customers see only their own tickets (others get `404`) and never see
+  internal notes or their files, the assignee, the priority or the history.
+  Staff email addresses aren't shown to customers.
+
+### Ticket lifecycle
+
+- Customer replies put `WAITING_ON_CUSTOMER` and `RESOLVED` tickets back to
+  `OPEN`; `OPEN` and `IN_PROGRESS` stay as they are. Replies to `CLOSED`
+  tickets get `400` ("Please create a new ticket").
+- Customers can close any ticket that isn't closed and reopen `RESOLVED`
+  ones. A `CLOSED` ticket can't be reopened.
+- Comments can't be edited or deleted. The author is always the requester's
+  membership.
+- `TicketHistory` records creation and every change of status, priority,
+  assignee and category with the old and new value and who made it. Values
+  are text snapshots (status code, assignee email, category name), so they
+  stay readable after the related rows change. Repeating a value records
+  nothing.
+
+### Ticket requests from visitors (no account yet)
+
+1. `POST public/<slug>/ticket-submissions/` (public) with `email`,
+   `first_name`, `last_name`, `subject`, `description` and optional
+   `category`. The request is stored and a confirmation link is emailed:
+   `<portal URL>/confirm-request/<token>/`, valid 24 hours. **No user,
+   membership or ticket is created yet**, and no files are accepted. The
+   answer is always `202 {"detail": "Check your email to confirm your request."}`,
+   so it reveals nothing about the address. The email contains no text the
+   visitor typed.
+2. `POST public/<slug>/ticket-submissions/confirm/` with `token`:
+   - **No account for the email:** send `password` and `confirm_password`
+     and no JWT. An active account, a `CUSTOMER` membership and the ticket
+     are created together; then log in.
+   - **Existing account:** an anonymous request gets `400` asking the owner
+     to log in. Logged in (JWT for that email), the ticket is created with
+     the existing or a new customer membership. A JWT for another email gets
+     `403`; staff members and deactivated customers get `403`. Inactive
+     accounts can't log in and are never activated here.
+   - Unknown, expired and used links get `400`.
+
+Only a SHA-256 digest of the 256-bit token is stored; the token is never
+returned or logged. Confirmation locks the request row, so a link works
+once. Each email address can have at most 3 unconfirmed, unexpired requests
+per organisation; further requests get the same `202` with nothing stored or
+sent (the check runs under the organisation row lock, so simultaneous
+requests can't exceed it). If the email gets an account during confirmation
+(for example a simultaneous company registration), the confirmation fails
+cleanly with "log in to confirm" instead of creating a duplicate.
+
+### Attachments
+
+- Up to **5 files per request, 10 MB each**, on ticket creation by a
+  logged-in customer and on staff or customer comments (send
+  `multipart/form-data`, field `attachments`, repeated). Never on anonymous
+  requests.
+- Allowed: PDF, PNG, JPG/JPEG, GIF, TXT, CSV, DOCX, XLSX. Both the extension
+  and the content are checked (file signature; DOCX/XLSX must be ZIP
+  packages with their expected parts; TXT/CSV must not contain NUL bytes).
+  The client's MIME type, file name and path are never trusted.
+- Files are stored as `media/ticket_attachments/<organization id>/<random>.<ext>`
+  (`MEDIA_ROOT`, git-ignored). The cleaned original name is kept only for the
+  download. There is **no public media URL**: files are served only by the
+  authenticated download endpoints, as `Content-Disposition: attachment`
+  with the allow-listed content type and `X-Content-Type-Options: nosniff`.
+- If the database transaction fails, files already written for it are
+  deleted.
+- Not included: virus scanning and cloud storage. Files live on the local
+  disk of the Django process, so a container without a volume for `media/`
+  loses them. Production should also cap the request body size at the
+  reverse proxy (Django reads an upload before the 10 MB check).
 
 ---
 
@@ -690,9 +852,12 @@ docs, are never throttled.
 | `password_reset_confirm` | `POST /api/v1/auth/password-reset/confirm/` | 10/hour | IP address |
 | `registration` | `POST /api/v1/organizations/register/` | 5/hour | IP address |
 | `email_verification` | `POST /api/v1/organizations/verify-email/` | 10/hour | IP address |
-| `user` | `GET /api/v1/auth/me/`, employee management, listing and revoking invitations | 100/minute | user |
+| `user` | `GET /api/v1/auth/me/`, employee management, listing and revoking invitations, categories, staff tickets, customer portal reads, comments, downloads | 100/minute | user (IP address for the public category list) |
 | `invitation` | sending and resending invitations (shared counter) | 10/hour | user (admin) |
 | `invitation_accept` | `POST /api/v1/invitations/accept/` | 10/hour | IP address (user when a JWT is sent) |
+| `ticket_create` | `POST /api/v1/public/<slug>/tickets/` | 20/hour | user |
+| `ticket_submission` | `POST /api/v1/public/<slug>/ticket-submissions/` | 5/hour | IP address |
+| `ticket_submission_confirm` | `POST /api/v1/public/<slug>/ticket-submissions/confirm/` | 10/hour | IP address (user when a JWT is sent) |
 
 Limits are set in `DEFAULT_THROTTLE_RATES` in `config/settings.py`. A view
 opts in with `throttle_scope = "<scope>"`.
