@@ -557,3 +557,97 @@ Branch `feat/module-3-customer-ticket-management` (not committed). Verified 2026
 - Expired and unconfirmed `TicketSubmission` rows are not deleted yet (a periodic Celery task could do it)
 - Customers can't add files to a visitor request; they can add them in a reply after confirming
 - No notifications to staff or customers about new tickets or replies (later module)
+
+---
+
+## Module 04 - Notifications & Automation
+
+Branch `feat/module-4-notifications-automation` (not committed). Verified 2026-12-16 on PostgreSQL 19.0,
+Redis 7 and Celery 5.7.0. Resolves the Module 03 limitation "No notifications to staff or customers".
+
+### Notifications (`notifications.0001_initial`)
+
+- [x] Models: `Notification` (per membership; `unique(recipient, idempotency_key)`, valid event types, index
+      on recipient + newest first), `NotificationPreference` (one per membership, both channels on by
+      default), `EmailDelivery` outbox (`PENDING`/`SENDING`/`SENT`/`FAILED`, attempts, next attempt, last
+      error; partial index on due rows)
+- [x] Events and recipients: new ticket → active admins (or only the assignee when a rule assigned it);
+      assignment/reassignment → new assignee; customer reply, close, reopen → assignee or admins; staff reply
+      and staff status changes → customer; SLA breach → assignee and admins; reminder and automatic closing →
+      customer
+- [x] The actor is never notified; internal notes notify nobody; inactive memberships/accounts and other
+      organisations' members are skipped; no comment text in notifications or emails (tested)
+- [x] Notifications and outbox rows are created inside the ticket transaction; emails are queued only after
+      commit (rollback leaves nothing, tested)
+- [x] Staff `organizations/<slug>/notifications/` and customer `public/<slug>/notifications/`: list (newest
+      first, paginated), `unread-count/`, `<id>/read/`, `read-all/`; always the requester's own membership;
+      other notifications → 404
+- [x] `GET/PATCH .../notification-preferences/` for staff and customers; only the requester's membership,
+      no IDs accepted from the client
+- [x] Plain-text email templates; links from `FRONTEND_URL` (staff) and `ORGANIZATION_PORTAL_URL`
+      (customers); no hard-coded domains
+
+### Email delivery
+
+- [x] Claim with `SELECT ... FOR UPDATE SKIP LOCKED`, 10-minute `SENDING` lease, send outside any
+      transaction, record the result only if the attempt is still the current one
+- [x] Retries after 1, 2, 4, 8 minutes (doubling, capped at 1 hour), at most 5 attempts; permanent SMTP
+      errors fail at once; deactivated recipients → `FAILED`; failed rows kept, retried from the Django
+      admin action
+- [x] Outbox task sends emails that were never queued (Redis down), retries and expired leases
+- [x] At-least-once delivery (documented; no exactly-once claim)
+- [x] Redis down: a request waits about 1 second at most per event (measured 1.2 s on Windows, previously
+      about 4 s per email); one failed publish stops the rest of that event's queueing
+- [x] Logs carry IDs only, no addresses or content (tested)
+
+### Automation (`automation.0001_initial`)
+
+- [x] Models: `OrganizationAutomationSettings` (one per organisation; ranges as validators and check
+      constraints), `CategoryAssignmentRule` (one active rule per category, partial unique constraint),
+      `TicketSLA` (deadlines and timestamps; partial indexes for each scheduled query)
+- [x] `GET/PATCH organizations/<slug>/automation/settings/` (admins; row locked on PATCH; resolution not
+      shorter than first response)
+- [x] `organizations/<slug>/automation/assignment-rules/` list, create, `PATCH`/`DELETE <rule_id>/` (admins;
+      no PUT); category and assignee validated against the URL's organisation
+- [x] Category auto-assignment for portal tickets and confirmed visitor requests; history without actor;
+      skipped when off, inactive rule or assignee no longer able to take tickets
+- [x] SLA: deadlines fixed at creation; first response stopped by the first public staff reply; resolution
+      stopped by resolve/close, not restarted by reopening; breaches recorded once, escalated if enabled
+- [x] Customer reminders once per waiting period; automatic closing of `RESOLVED` tickets (off by default),
+      cancelled by reopening, replies or status changes
+- [x] Scheduler: due tickets in batches of 100, one transaction each, ticket row locked with `SKIP LOCKED`,
+      condition re-checked under the lock; feature switches and organisation status checked at run time
+
+### Celery, Redis and Docker
+
+- [x] `config/celery.py`; broker Redis database 0, cache database 1; no result backend; JSON only;
+      `acks_late`, prefetch 1, time limits 120/180 s; Beat runs the outbox and automation every minute
+- [x] Test runner runs tasks in-process (`task_always_eager`), so tests never reach Redis or a worker
+- [x] Docker Compose: `worker` and `beat` services share the `web` settings (`x-django` anchor);
+      `CELERY_BROKER_URL=redis://redis:6379/0`; no migrations at startup; no PostgreSQL container
+- [x] Verified in Docker: worker connected to `redis://redis:6379/0` with 3 tasks registered; Beat sent both
+      scheduled tasks after one minute and the worker ran them against the host PostgreSQL; a
+      `send_email_delivery` task published from the `web` container was consumed by the worker; `web`
+      healthy. No development data was created (no tickets exist in `deskflow_db`)
+
+### Verification
+
+- [x] Full suite on PostgreSQL (`config.settings`, `test_deskflow_db`, `--keepdb`): **357 passed, 0 skipped,
+      0 failed** (276 from Modules 01-03 unchanged, 81 new)
+- [x] All 22 PostgreSQL concurrency tests (7 new: two workers on one email, a locked email skipped without
+      waiting, one duplicate event, two schedulers on one breach, two workers on one automatic closing, a
+      ticket locked by a request skipped, simultaneous rules) passed 5 of 5 repeated runs
+- [x] drf-spectacular: 18 new operations with request/response schemas and error responses;
+      `spectacular --validate --fail-on-warn` passes
+- [x] Both migrations applied to `deskflow_db` after checking settings, database name, `migrate --plan` and
+      `sqlmigrate` (only new tables, indexes and constraints); row counts of existing tables unchanged
+- [x] `check`, `makemigrations --check`, `migrate --check` pass
+
+### Known limitations
+
+- No "SLA about to be breached" warnings; only breaches are reported
+- Calendar time in UTC only: no business hours or holiday calendars
+- SLA deadlines are fixed when a ticket is created; reminder and closing deadlines when the period starts
+- Tickets created before Module 04 get SLA tracking without deadlines
+- Emails are plain text and can be delivered twice in rare worker failures (at least once)
+- No notification UI or real-time push; clients poll the API

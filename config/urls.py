@@ -24,6 +24,12 @@ urlpatterns = [
     # (/api/v1/organizations/<slug>/... and /api/v1/public/<slug>/...)
     path('api/v1/', include('apps.tickets.urls')),
 
+    # In-app notifications and notification preferences, for staff and customers
+    path('api/v1/', include('apps.notifications.urls')),
+
+    # Automation settings and category assignment rules (Company Admins)
+    path('api/v1/', include('apps.automation.urls')),
+
     # API documentation
     path('api/schema/', SpectacularAPIView.as_view(), name='api-schema'),
     path('api/docs/', SpectacularSwaggerView.as_view(url_name='api-schema'), name='api-docs'),

@@ -1,8 +1,10 @@
 """
 Ticket operations: numbering, creation (by customers and from confirmed
 visitor requests), staff updates, closing and reopening, comments and
-attachments. Views write tickets only through these functions, so the rules
-a foreign key can't express (same organisation, roles, history) live here.
+attachments. Views and automation write tickets only through these
+functions, so the rules a foreign key can't express (same organisation,
+roles, history) live here, and so does the dispatch of every ticket event to
+automation (SLA timers, category assignment) and notifications.
 """
 
 import logging
@@ -20,6 +22,8 @@ from django.db.models import Max
 from django.utils import timezone
 from django.utils.text import get_valid_filename
 
+from apps.automation import services as automation
+from apps.notifications import services as notifications
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.organizations.services import hash_token
 
@@ -131,6 +135,13 @@ def _open_ticket(*, organization, user, subject, description, category):
     TicketHistory.objects.create(
         ticket=ticket, actor=customer, event=TicketEvent.CREATED, new_value=ticket.status
     )
+    automation_settings = automation.settings_for(organization)
+    automation.start_tracking(ticket, automation_settings)
+    assignee = automation.auto_assignee(ticket, automation_settings)
+    if assignee is not None:
+        # Recorded and announced like any assignment, with no actor.
+        _apply_changes(ticket, None, {"assigned_to": assignee})
+    notifications.ticket_created(ticket)
     return ticket
 
 
@@ -201,7 +212,18 @@ def add_comment(ticket, author, *, body, is_internal=False, attachments=()):
         _store_attachments(ticket, author, attachments, stored_files, comment=comment)
         # Every comment counts as activity, which orders the ticket lists.
         ticket.save(update_fields=["updated_at"])
+        if author.role != MembershipRole.CUSTOMER and not is_internal:
+            automation.record_first_response(ticket)
+        notifications.comment_added(ticket, comment)
     return comment
+
+
+def close_automatically(ticket):
+    """Automation's closing of a ticket that stayed resolved; history and notifications have no actor."""
+    with transaction.atomic():
+        ticket = _lock(ticket)
+        _apply_changes(ticket, None, {"status": TicketStatus.CLOSED})
+    return ticket
 
 
 def _lock(ticket):
@@ -210,7 +232,11 @@ def _lock(ticket):
 
 
 def _apply_changes(ticket, actor, changes):
-    """Save the fields that actually change and record one history entry for each."""
+    """
+    Save the fields that actually change, record one history entry for each,
+    and pass the changes on to automation and notifications. ``actor`` is
+    None for changes made by automation.
+    """
     changed_fields = []
     history = []
     for field, value in changes.items():
@@ -231,6 +257,9 @@ def _apply_changes(ticket, actor, changes):
     if changed_fields:
         ticket.save(update_fields=[*changed_fields, "updated_at"])
         TicketHistory.objects.bulk_create(history)
+        if "status" in changed_fields:
+            automation.record_status_change(ticket, automatic=actor is None)
+        notifications.ticket_changed(ticket, actor, history)
 
 
 def _snapshot(value):

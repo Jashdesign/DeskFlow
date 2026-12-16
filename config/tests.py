@@ -1,11 +1,17 @@
 import uuid
 from unittest import mock
+from urllib.parse import urlparse
 
+from django.conf import settings
 from django.core.cache import cache, caches
 from django.core.cache.backends.redis import RedisCache
 from django.db import OperationalError
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+
+from apps.automation import tasks as automation_tasks
+from apps.notifications import tasks as notification_tasks
+from config.celery import app as celery_app
 
 HEALTH_URL = "/api/health/"
 
@@ -75,6 +81,38 @@ class RedisCacheTests(SimpleTestCase):
         self.assertEqual(cache.get(key), "ok")
 
 
+class CeleryConfigurationTests(SimpleTestCase):
+    def test_broker_and_cache_use_separate_redis_databases(self):
+        broker = urlparse(settings.CELERY_BROKER_URL)
+        cache_location = urlparse(settings.CACHES["default"]["LOCATION"])
+
+        self.assertEqual(broker.scheme, "redis")
+        self.assertNotEqual(broker.path, cache_location.path)
+
+    def test_tasks_carry_json_only_and_store_no_results(self):
+        self.assertEqual(celery_app.conf.accept_content, ["json"])
+        self.assertEqual(celery_app.conf.task_serializer, "json")
+        self.assertTrue(celery_app.conf.task_ignore_result)
+        self.assertIsNone(celery_app.conf.result_backend)
+        # The test runner keeps tasks in-process, away from the real broker.
+        self.assertTrue(celery_app.conf.task_always_eager)
+
+    def test_beat_runs_the_outbox_and_the_automation_every_minute(self):
+        schedule = {
+            entry["task"]: entry["schedule"] for entry in celery_app.conf.beat_schedule.values()
+        }
+
+        self.assertEqual(
+            schedule,
+            {
+                notification_tasks.process_email_outbox.name: 60.0,
+                automation_tasks.run_due_automation.name: 60.0,
+            },
+        )
+        for name in schedule:
+            self.assertIn(name, celery_app.tasks)
+
+
 class ApiDocumentationTests(TestCase):
     def get_schema(self):
         response = self.client.get("/api/schema/", HTTP_ACCEPT="application/vnd.oai.openapi+json")
@@ -118,6 +156,19 @@ class ApiDocumentationTests(TestCase):
             "/api/v1/public/{organization_slug}/tickets/{ticket_number}/reopen/",
             "/api/v1/public/{organization_slug}/tickets/{ticket_number}/comments/",
             "/api/v1/public/{organization_slug}/tickets/{ticket_number}/attachments/{attachment_id}/",
+            "/api/v1/organizations/{organization_slug}/notifications/",
+            "/api/v1/organizations/{organization_slug}/notifications/unread-count/",
+            "/api/v1/organizations/{organization_slug}/notifications/{notification_id}/read/",
+            "/api/v1/organizations/{organization_slug}/notifications/read-all/",
+            "/api/v1/organizations/{organization_slug}/notification-preferences/",
+            "/api/v1/public/{organization_slug}/notifications/",
+            "/api/v1/public/{organization_slug}/notifications/unread-count/",
+            "/api/v1/public/{organization_slug}/notifications/{notification_id}/read/",
+            "/api/v1/public/{organization_slug}/notifications/read-all/",
+            "/api/v1/public/{organization_slug}/notification-preferences/",
+            "/api/v1/organizations/{organization_slug}/automation/settings/",
+            "/api/v1/organizations/{organization_slug}/automation/assignment-rules/",
+            "/api/v1/organizations/{organization_slug}/automation/assignment-rules/{rule_id}/",
             "/api/health/",
         ):
             self.assertIn(path, paths)

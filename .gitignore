@@ -24,6 +24,10 @@ staticfiles/
 media/
 *.log
 
+# --- Celery -----------------------------------------------------------------
+# Celery Beat's schedule file, written where beat is started
+celerybeat-schedule*
+
 # --- Editors / OS -----------------------------------------------------------
 .vscode/
 .idea/

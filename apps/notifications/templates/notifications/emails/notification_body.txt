@@ -1,0 +1,10 @@
+{% autoescape off %}Hello{% if recipient_name %} {{ recipient_name }}{% endif %},
+
+{{ notification.message }}
+{% if ticket_url %}
+View the ticket: {{ ticket_url }}
+{% endif %}
+You are receiving this email because email notifications are on for your {{ organization.name }} account. You can turn them off in your notification preferences.
+
+The DeskFlow team
+{% endautoescape %}
