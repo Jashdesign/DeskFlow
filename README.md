@@ -6,12 +6,14 @@ agents, customers, notifications, automation rules and reports from a single
 REST API.
 
 > **Status:** Modules 01 (project setup), 02 (authentication & organisation
-> management) and 03 (customer onboarding & ticket management) are complete:
-> JWT authentication, company registration, rate limiting, tenant
-> identification, role-based permissions, employees and invitations, ticket
-> categories, the staff ticket queue, the customer portal, visitor ticket
-> requests with email confirmation, comments, internal notes, attachments and
-> ticket history.
+> management), 03 (customer onboarding & ticket management) and 04
+> (notifications & automation) are complete: JWT authentication, company
+> registration, rate limiting, tenant identification, role-based permissions,
+> employees and invitations, ticket categories, the staff ticket queue, the
+> customer portal, visitor ticket requests with email confirmation, comments,
+> internal notes, attachments, ticket history, in-app and email
+> notifications, category-based assignment, SLA tracking and escalation,
+> customer reminders and automatic closing, run in the background by Celery.
 > See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
 ---
@@ -28,7 +30,8 @@ REST API.
 | Database | PostgreSQL (driver: psycopg 3) |
 | Configuration | django-environ (`.env` file) |
 | Containers | Docker + Docker Compose |
-| Cache | Redis 7 (API rate-limit counters); also reserved for Celery |
+| Background tasks | Celery 5.7 (worker + Beat scheduler) |
+| Cache & broker | Redis 7: API rate-limit counters (database 1), Celery broker (database 0) |
 
 ## Project structure
 
@@ -65,14 +68,28 @@ DeskFlow/
 │   │   ├── templates/tickets/emails/
 │   │   └── tests/                   # Models, numbering, categories, staff/customer tickets,
 │   │                                # onboarding, attachments, PostgreSQL concurrency
-│   ├── notifications/   # Notifications           (later module)
-│   ├── automation/      # Automation rules        (later module)
+│   ├── notifications/   # In-app notifications, preferences, email outbox
+│   │   ├── models.py                # Notification, NotificationPreference, EmailDelivery
+│   │   ├── services.py              # Who is notified of which event; email delivery and retries
+│   │   ├── tasks.py                 # Celery tasks: send one email, process the outbox
+│   │   ├── serializers.py, views.py, urls.py, admin.py
+│   │   ├── templates/notifications/emails/
+│   │   └── tests/                   # Events, API, delivery and retries, PostgreSQL concurrency
+│   ├── automation/      # Automation settings, assignment rules, SLA tracking
+│   │   ├── models.py                # OrganizationAutomationSettings, CategoryAssignmentRule, TicketSLA
+│   │   ├── services.py              # Assignment and timers, run inside ticket operations
+│   │   ├── processing.py            # Scheduled work: SLA breaches, reminders, auto-close
+│   │   ├── tasks.py                 # Celery task run every minute by Beat
+│   │   ├── serializers.py, views.py, urls.py
+│   │   └── tests/                   # API, assignment, SLA, reminders and auto-close, concurrency
 │   └── reporting/       # Reports & analytics     (later module)
 ├── config/
 │   ├── settings.py      # Settings, read from environment variables
+│   ├── celery.py        # Celery application
+│   ├── test_runner.py   # Runs Celery tasks in-process during tests
 │   ├── urls.py          # Root URL configuration
 │   ├── views.py         # Project-level views (health check)
-│   ├── tests.py         # Health-check, API-docs and Redis tests
+│   ├── tests.py         # Health-check, API-docs, Redis and Celery configuration tests
 │   ├── wsgi.py / asgi.py
 ├── docs/
 │   └── IMPLEMENTATION_STATUS.md
@@ -94,8 +111,10 @@ they differ.
 
 - Python 3.13
 - PostgreSQL (running locally on port 5432)
-- Redis 7 on `127.0.0.1:6379`. The easiest way is Docker Desktop with
-  `docker compose up -d redis` (see [Rate limiting](#rate-limiting))
+- Redis 7 on `127.0.0.1:6379`, for rate limiting and Celery. The easiest
+  way is Docker Desktop with `docker compose up -d redis` (see
+  [Rate limiting](#rate-limiting) and
+  [Background tasks](#background-tasks-celery))
 - Git
 
 ### 2. Clone the repository
@@ -155,6 +174,7 @@ Then open `.env` and fill in real values:
 | `FRONTEND_URL` | *(optional)* base URL used in password-reset, email-verification and invitation links | `http://localhost:3000` |
 | `ORGANIZATION_PORTAL_URL` | *(optional)* portal URL pattern; `{slug}` is replaced with the organisation's slug | `https://{slug}.your-domain.com` |
 | `REDIS_CACHE_URL` | *(optional)* Redis cache for rate-limit counters | `redis://127.0.0.1:6379/1` |
+| `CELERY_BROKER_URL` | *(optional)* Redis database for Celery's task queue; must differ from the cache's | `redis://127.0.0.1:6379/0` |
 | `NUM_PROXIES` | *(optional)* trusted reverse proxies in front of Django; `0` ignores `X-Forwarded-For` | `0` |
 | `DOCKER_DB_HOST` | *(Docker only, optional)* how the container reaches PostgreSQL | `host.docker.internal` |
 
@@ -203,6 +223,22 @@ python manage.py runserver
 - API documentation (Swagger UI): <http://127.0.0.1:8000/api/docs/>
 - Django admin: <http://127.0.0.1:8000/admin/>
 
+Emails and automation run in Celery, which needs Redis
+(`docker compose up -d redis`) and two more terminals with the virtual
+environment active:
+
+```powershell
+# Sends notification emails (--pool=solo: Celery's default pool doesn't run on Windows)
+celery -A config worker --loglevel=info --pool=solo
+
+# Queues the email outbox and the automation every minute; run only one
+celery -A config beat --loglevel=info
+```
+
+Without them the API still works: notifications are stored and shown in the
+app, and emails wait in the outbox until a worker runs. See
+[Background tasks (Celery)](#background-tasks-celery).
+
 ### 9. Run the tests
 
 Django runs the tests in a separate database, `test_deskflow_db`. It never
@@ -231,11 +267,16 @@ writes to `deskflow_db`. Choose one of these setups:
 
 Without either setup, Django stops with `permission denied to create database`.
 
-`apps/organizations/tests/test_postgresql_concurrency.py` and
-`apps/tickets/tests/test_postgresql_concurrency.py` check row locks,
-constraints and rollbacks with real concurrent transactions (separate
-threads, each with its own connection). They run only on PostgreSQL and are
-skipped elsewhere, so run the suite on PostgreSQL before merging.
+The `test_postgresql_concurrency.py` modules in `apps/organizations`,
+`apps/tickets`, `apps/notifications` and `apps/automation` check row locks,
+`SKIP LOCKED`, constraints and rollbacks with real concurrent transactions
+(separate threads, each with its own connection). They run only on
+PostgreSQL and are skipped elsewhere, so run the suite on PostgreSQL before
+merging.
+
+The test runner (`config/test_runner.py`) runs Celery tasks in-process, so
+tests never publish to Redis or reach a running worker, and emails go to
+Django's test outbox. No real email is sent.
 
 Attachment tests write files to a temporary folder per test, removed
 afterwards; they never touch `media/`.
@@ -374,8 +415,9 @@ string or request body.
 | Customer portal | `abc-technologies.deskflow.com` | `/api/v1/public/<organization_slug>/...` |
 | Staff portal | `app.deskflow.com` | `/api/v1/organizations/<organization_slug>/...` |
 
-Employee management and invitations (below) use the staff route shape.
-Tickets and the customer portal will follow in later modules.
+Employee management, invitations, staff tickets, notifications and
+automation use the staff route shape; the customer portal uses the public
+one.
 
 ### How it works
 
@@ -757,6 +799,197 @@ cleanly with "log in to confirm" instead of creating a duplicate.
 
 ---
 
+## Notifications
+
+Ticket events notify the people concerned, in the app and by email. The
+recipient is a membership, so someone who belongs to two organisations has
+separate notifications and preferences in each.
+
+### Who is notified
+
+| Event | Recipients |
+|---|---|
+| New ticket (portal or confirmed visitor request) | The organisation's active admins; if a category rule assigned it, only the assignee |
+| Ticket assigned or reassigned | The new assignee |
+| Customer reply, customer closes or reopens | The assignee; the admins if there is none or the assignee is inactive |
+| Staff public reply | The customer |
+| Status changed by staff (resolved, closed, reopened, other) | The customer |
+| SLA breached (first response or resolution) | The assignee and the admins |
+| Waiting on the customer too long | The customer (reminder) |
+| Closed automatically | The customer |
+
+- Nobody is notified of their own action.
+- **Internal notes notify nobody.** Notifications and emails never contain
+  comment text: only the ticket number and subject, and the customer's name
+  for staff. Customers aren't shown staff names or addresses.
+- Inactive memberships and accounts, and members of other organisations, are
+  skipped.
+- Each notification has a key that is unique per recipient (database
+  constraint), so a repeated or simultaneous event never notifies anyone
+  twice.
+- A customer reply to a resolved ticket reopens it and sends "reopened" and
+  "new reply"; a reply to a ticket waiting on the customer sends "new reply".
+
+### API
+
+Staff use `organizations/<slug>/...` (active admins and agents), customers
+`public/<slug>/...` (their active customer membership). Everyone sees only
+their own membership's notifications; anything else is `404`.
+
+| Method & path | Purpose |
+|---|---|
+| `GET notifications/` | Your in-app notifications, newest first, paginated (20) |
+| `GET notifications/unread-count/` | `{"unread_count": 3}` |
+| `POST notifications/<notification_id>/read/` | Mark one as read (repeating it changes nothing) |
+| `POST notifications/read-all/` | Mark all as read; `{"updated": 3}` |
+| `GET/PATCH notification-preferences/` | `in_app_enabled`, `email_enabled`; both on by default |
+
+A notification has `id`, `event_type`, `title`, `message`, `ticket_number`,
+`is_read`, `read_at` and `created_at`. Preferences apply to new
+notifications. With in-app off, notifications are still recorded for the
+email but not listed; with both channels off, nothing is recorded.
+
+### Emails
+
+- Plain text, through Django's `EMAIL_BACKEND` (the console by default).
+  Subject: `<organisation name>: <title>`. The link points to
+  `<FRONTEND_URL>/organizations/<slug>/tickets/<number>/` for staff and
+  `<portal URL>/tickets/<number>/` (`ORGANIZATION_PORTAL_URL`) for
+  customers. No domain is hard-coded.
+- Each email is an `EmailDelivery` row (an outbox), saved in the same
+  transaction as the ticket change and its notification, and queued to
+  Celery only after that transaction commits. A rolled-back change sends
+  nothing. If Redis is down, the request still succeeds (it waits about a
+  second at most per event) and the outbox task sends the email later.
+- Status: `PENDING` → `SENDING` → `SENT` or `FAILED`. A worker claims the
+  row with `SELECT ... FOR UPDATE SKIP LOCKED`, marks it `SENDING` with a
+  10-minute lease and commits, then talks to the mail server outside any
+  transaction. It records the result only if the row is still its attempt.
+- Failures are retried after 1, 2, 4, 8 minutes (doubling, at most 1 hour),
+  up to 5 attempts. Permanent errors (refused recipient, SMTP `5xx`) fail
+  at once. A recipient deactivated before sending gets nothing (`FAILED`).
+- `FAILED` rows are kept with the last error. Platform staff can send them
+  again from the Django admin (**Email deliveries** → "Send selected failed
+  emails again").
+- Delivery is **at least once**, not exactly once: if a worker dies after
+  the mail server accepted an email but before recording it, the lease
+  expires and the email is sent again.
+- Logs contain delivery and ticket IDs only, never addresses or content.
+
+---
+
+## Automation
+
+Company Admins configure automation for their organisation. All times are
+calendar time in UTC: there are no business hours, weekends or holidays.
+
+### Settings
+
+`GET/PATCH organizations/<slug>/automation/settings/` (admins only). The
+row is created with the defaults on first use; the ranges are also database
+constraints.
+
+| Field | Default | Allowed |
+|---|---|---|
+| `is_enabled` | `true` | Turns all automation on or off |
+| `category_auto_assignment_enabled` | `true` | |
+| `sla_enabled` | `true` | |
+| `first_response_sla_minutes` | `1440` (24 hours) | 15 minutes to 30 days |
+| `resolution_sla_minutes` | `7200` (5 days) | 15 minutes to 90 days, not shorter than first response |
+| `sla_escalation_enabled` | `true` | Notify about breaches |
+| `customer_reminders_enabled` | `true` | |
+| `customer_waiting_reminder_minutes` | `2880` (2 days) | 60 minutes to 30 days |
+| `auto_close_enabled` | `false` | |
+| `auto_close_resolved_after_days` | `7` | 1 to 90 days |
+
+### Category assignment rules
+
+| Method & path | Purpose |
+|---|---|
+| `GET organizations/<slug>/automation/assignment-rules/` | List (paginated) |
+| `POST organizations/<slug>/automation/assignment-rules/` | `category`, `assignee`, optional `is_active` |
+| `PATCH .../assignment-rules/<rule_id>/` | Change any of them |
+| `DELETE .../assignment-rules/<rule_id>/` | Delete (assigned tickets keep their assignee) |
+
+- The category must be an active category of the organisation and the
+  assignee an active admin or agent of it (the same checks as assigning a
+  ticket). A category has at most one active rule; a database constraint
+  rejects a simultaneous duplicate with `400`.
+- A new ticket in the category, from the portal or a confirmed visitor
+  request, is assigned when it is created. History records it without an
+  actor, and only the assignee is notified.
+- The ticket stays unassigned (and the admins get "new ticket") if the
+  feature is off, the rule is inactive, or the assignee has since been
+  deactivated, lost their account or is no longer an employee.
+- Only new tickets are assigned: changing a ticket's category later doesn't.
+
+### SLA tracking and escalation
+
+Every new ticket gets a `TicketSLA` row.
+
+- Deadlines are the creation time plus the targets, fixed when the ticket is
+  created. Changing the settings affects new tickets only.
+- **First response** stops at the first public staff reply. Customer
+  replies and internal notes don't count. A ticket resolved or closed before
+  any reply doesn't breach it.
+- **Resolution** stops when the ticket is resolved or closed. Reopening
+  clears that, but the deadline stays: the clock isn't restarted.
+- A breach is recorded once per ticket and target. With escalation on, the
+  assignee and the admins are notified. Turning SLAs or automation off, or
+  deactivating the organisation, stops pending breaches.
+- Tickets created before this module get a `TicketSLA` without deadlines the
+  first time they change.
+
+### Customer reminders and automatic closing
+
+- Each time staff set `WAITING_ON_CUSTOMER`, a reminder is due after the
+  configured time. It is sent once per waiting period; a customer reply
+  (which reopens the ticket) or another status change cancels it.
+- Automatic closing is **off by default**. When on, a ticket that stays
+  `RESOLVED` for the configured days is closed, recorded in history without
+  an actor, and the customer is told. Reopening, a customer reply or another
+  status change cancels it. A closed ticket can't be reopened; the customer
+  opens a new one.
+
+### Scheduler
+
+`run_due_automation` runs every minute. It finds due tickets (100 per
+action and run) and handles each in its own short transaction: it locks the
+ticket row with `SKIP LOCKED` (a ticket that a request is changing is left
+for the next run), checks the condition again under the lock, and saves the
+change that ends it together with its notifications. Running it twice, or
+on two workers at once, never repeats an action.
+
+### Known limitations
+
+- No "SLA about to be breached" warnings; only breaches are reported.
+- No business hours or holiday calendars.
+- One reminder per waiting period.
+- Emails are plain text and can arrive twice in rare failures (see above).
+- No notification UI or real-time push; clients poll the API.
+
+---
+
+## Background tasks (Celery)
+
+| Task | Runs | Does |
+|---|---|---|
+| `apps.notifications.tasks.send_email_delivery` | Queued after each commit that creates emails | Sends one email |
+| `apps.notifications.tasks.process_email_outbox` | Every minute (Beat) | Sends due emails: never queued, retries and expired leases (100 per run) |
+| `apps.automation.tasks.run_due_automation` | Every minute (Beat) | SLA breaches, reminders, automatic closing |
+
+- The broker is Redis **database 0** (`CELERY_BROKER_URL`); the cache stays
+  on database 1. There is no result backend: all state is in PostgreSQL.
+  Tasks are JSON only.
+- Tasks are acknowledged after they finish and are safe to repeat, so a
+  crashed worker's task simply runs again. Time limits: 120 seconds (soft),
+  180 seconds (hard).
+- Run any number of workers but **exactly one Beat**.
+- Without a worker, the API keeps working: notifications appear in the app,
+  and emails and automation wait until a worker runs.
+
+---
+
 ## Authentication API
 
 All endpoints live under `/api/v1/auth/`. Every other API endpoint requires
@@ -946,21 +1179,24 @@ curl.exe http://127.0.0.1:8000/api/health/
 
 ## Running with Docker Compose
 
-`docker-compose.yml` defines two services:
+`docker-compose.yml` defines four services:
 
 | Service | Image | Port | Purpose |
 |---|---|---|---|
 | `web` | built from `Dockerfile` (Python 3.13 slim) | `8000` | Django development server |
-| `redis` | `redis:7-alpine` | `127.0.0.1:6379` | Rate-limit cache (database 1); Celery later (database 0) |
+| `worker` | same image | – | Celery worker: emails and automation |
+| `beat` | same image | – | Celery Beat: queues the outbox and automation tasks every minute |
+| `redis` | `redis:7-alpine` | `127.0.0.1:6379` | Celery broker (database 0), rate-limit cache (database 1) |
 
-**PostgreSQL is not containerised.** The `web` container uses the PostgreSQL
-server already running on your machine, so native and Docker development
-share one database.
+**PostgreSQL is not containerised.** The Django containers use the
+PostgreSQL server already running on your machine, so native and Docker
+development share one database. No container runs migrations on startup.
 
 ### How the database connection works
 
-- `web` loads your `.env` file, then overrides `DB_HOST=host.docker.internal`
-  and `REDIS_CACHE_URL=redis://redis:6379/1`. Inside a container `127.0.0.1`
+- `web`, `worker` and `beat` load your `.env` file, then override
+  `DB_HOST=host.docker.internal`, `REDIS_CACHE_URL=redis://redis:6379/1` and
+  `CELERY_BROKER_URL=redis://redis:6379/0`. Inside a container `127.0.0.1`
   means the container itself, `host.docker.internal` means your computer, and
   `redis` is the Redis service.
 - Your `.env` keeps `DB_HOST=127.0.0.1`, so `python manage.py runserver`
@@ -998,14 +1234,15 @@ on startup). Run `docker compose logs web` to see the reason.
 ### Commands
 
 ```powershell
-# Build the image and start web + redis in the background
+# Build the image and start web, worker, beat and redis in the background
 docker compose up --build -d
 
 # Status, including health
 docker compose ps
 
-# Follow the Django logs
+# Follow the Django, worker and scheduler logs
 docker compose logs -f web
+docker compose logs -f worker beat
 
 # Run management commands inside the container
 docker compose exec web python manage.py migrate

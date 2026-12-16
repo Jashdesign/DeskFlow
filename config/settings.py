@@ -233,13 +233,59 @@ DATABASES = {
 }
 
 # Cache (Redis): holds the API rate-limit counters so that every Django process
-# shares them. Database 1 keeps cache keys apart from Celery (database 0, later).
+# shares them. Database 1 keeps cache keys apart from the Celery broker (database 0).
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.redis.RedisCache',
         'LOCATION': env('REDIS_CACHE_URL', default='redis://127.0.0.1:6379/1'),
     }
 }
+
+# Celery (config/celery.py): background email delivery and scheduled
+# automation. The broker is Redis database 0. Tasks return nothing worth
+# keeping, so there is no result backend: the database (the email outbox and
+# the SLA records) holds all state.
+CELERY_BROKER_URL = env('CELERY_BROKER_URL', default='redis://127.0.0.1:6379/0')
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_TASK_IGNORE_RESULT = True
+# Same as TIME_ZONE below; schedules and SLA deadlines are all in UTC.
+CELERY_TIMEZONE = 'UTC'
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+# Acknowledge a task only after it ran, so a crashed worker's task is run
+# again. Every task is safe to repeat (row locks and status checks).
+CELERY_TASK_ACKS_LATE = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+# Stops a hung SMTP connection from blocking a worker forever. The soft limit
+# raises inside the task, which records a failed attempt for a retry.
+CELERY_TASK_SOFT_TIME_LIMIT = 120
+CELERY_TASK_TIME_LIMIT = 180
+# When Redis is down, give up queueing after about a second instead of
+# holding up the API request; the outbox task sends the email once Redis is
+# back. Workers keep retrying their own broker connection regardless.
+CELERY_BROKER_CONNECTION_TIMEOUT = 1
+CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 1, 'socket_timeout': 5}
+CELERY_TASK_PUBLISH_RETRY_POLICY = {
+    'max_retries': 1,
+    'interval_start': 0,
+    'interval_step': 0.5,
+    'interval_max': 1,
+}
+CELERY_BEAT_SCHEDULE = {
+    # Sends emails whose first attempt failed or was never queued.
+    'process-email-outbox': {
+        'task': 'apps.notifications.tasks.process_email_outbox',
+        'schedule': 60.0,
+    },
+    # SLA breaches, customer reminders and automatic closing.
+    'run-due-automation': {
+        'task': 'apps.automation.tasks.run_due_automation',
+        'schedule': 60.0,
+    },
+}
+
+# Runs Celery tasks in-process during tests, so they never reach Redis.
+TEST_RUNNER = 'config.test_runner.DeskFlowTestRunner'
 
 AUTH_USER_MODEL = 'accounts.User'
 

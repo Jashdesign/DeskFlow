@@ -1,0 +1,1 @@
+{% autoescape off %}{{ organization.name }}: {{ notification.title }}{% endautoescape %}
