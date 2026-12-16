@@ -1,0 +1,14 @@
+{% autoescape off %}Hello,
+
+A support request for {{ organization.name }} was submitted on DeskFlow with this email address. Confirm it to send it to their support team:
+
+{{ confirm_url }}
+
+If you don't have a DeskFlow account yet, you'll be asked to choose a password. If you already have one, log in to confirm.
+
+This link expires in {{ expiry_hours }} hours and can be used only once.
+
+If you didn't make this request, you can ignore this email. Nothing is created unless the link is confirmed.
+
+The DeskFlow team
+{% endautoescape %}

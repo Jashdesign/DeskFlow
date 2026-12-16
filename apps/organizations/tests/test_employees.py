@@ -103,19 +103,45 @@ class EmployeeManagementTests(TenantAPITestCase):
         self.assertEqual(self.abc_agent.role, MembershipRole.AGENT)
 
     def test_agents_and_customers_cannot_manage_employees(self):
+        dave = self.add_member(self.abc, "dave@abc.com", MembershipRole.AGENT, is_active=False)
         for membership in (self.abc_agent, self.abc_customer):
             with self.subTest(role=membership.role):
                 self.authenticate(membership.user)
 
-                self.assertEqual(self.client.get(members_url(self.abc)).status_code, 403)
                 # e.g. an agent promoting themselves
                 self.assertEqual(self.change_role(membership, "ADMIN").status_code, 403)
                 self.assertEqual(self.deactivate(self.abc_admin).status_code, 403)
+                reactivate_url = members_url(self.abc, f"{dave.pk}/reactivate/")
+                self.assertEqual(self.client.post(reactivate_url).status_code, 403)
+                self.assertEqual(self.invite().status_code, 403)
 
         self.abc_agent.refresh_from_db()
         self.abc_admin.refresh_from_db()
+        dave.refresh_from_db()
         self.assertEqual(self.abc_agent.role, MembershipRole.AGENT)
         self.assertTrue(self.abc_admin.is_active)
+        self.assertFalse(dave.is_active)
+
+    def test_agents_can_view_employees_but_customers_cannot(self):
+        # Agents need the list to choose ticket assignees.
+        self.authenticate(self.abc_agent.user)
+        self.assertEqual(self.list_emails(), ["admin@abc.com", "agent@abc.com"])
+        response = self.client.get(members_url(self.abc, f"{self.abc_admin.pk}/"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["email"], "admin@abc.com")
+        # Still scoped to the agent's own organisation.
+        self.assertEqual(self.client.get(members_url(self.abc, f"{self.xyz_admin.pk}/")).status_code, 404)
+        self.assertEqual(self.client.get(members_url(self.xyz)).status_code, 403)
+
+        self.authenticate(self.abc_customer.user)
+        self.assertEqual(self.client.get(members_url(self.abc)).status_code, 403)
+        self.assertEqual(self.client.get(members_url(self.abc, f"{self.abc_admin.pk}/")).status_code, 403)
+
+    def test_deactivated_agents_lose_read_access(self):
+        self.deactivate(self.abc_agent)
+        self.authenticate(self.abc_agent.user)
+
+        self.assertEqual(self.client.get(members_url(self.abc)).status_code, 403)
 
     def test_deactivation_removes_access_to_one_organisation_only(self):
         # Dana administers both organisations.

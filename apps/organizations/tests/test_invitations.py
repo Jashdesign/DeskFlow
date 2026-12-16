@@ -71,7 +71,7 @@ class InvitationCreationTests(InvitationTestCase):
 
         token = self.token_from_last_email()
         invitation = Invitation.objects.get()
-        self.assertEqual(invitation.token_digest, services.hash_invitation_token(token))
+        self.assertEqual(invitation.token_digest, services.hash_token(token))
         self.assertNotIn(token, response.content.decode())
         self.assertNotIn(invitation.token_digest, response.content.decode())
 
@@ -91,7 +91,7 @@ class InvitationCreationTests(InvitationTestCase):
             )
 
         self.assertEqual(rejected.status_code, 400)
-        self.assertEqual(Invitation.objects.get().token_digest, services.hash_invitation_token(token))
+        self.assertEqual(Invitation.objects.get().token_digest, services.hash_token(token))
         logged = "\n".join(logging.Formatter().format(record) for record in logs.records)
         self.assertIn("SMTPException", logged)
         self.assertIn("Bad Request: /api/v1/invitations/accept/", logged)
@@ -209,7 +209,7 @@ class InvitationManagementTests(InvitationTestCase):
         self.assertEqual(len(mail.outbox), 2)
         new_token = self.token_from_last_email()
         self.assertNotEqual(new_token, old_token)
-        self.assertEqual(invitation.token_digest, services.hash_invitation_token(new_token))
+        self.assertEqual(invitation.token_digest, services.hash_token(new_token))
 
         self.client.credentials()
         old = self.client.post(ACCEPT_URL, {"token": old_token}, format="json")

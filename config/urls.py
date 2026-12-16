@@ -20,6 +20,10 @@ urlpatterns = [
     # (/api/v1/organizations/... and /api/v1/invitations/accept/)
     path('api/v1/', include('apps.organizations.urls')),
 
+    # Ticket categories, staff tickets and the customer portal
+    # (/api/v1/organizations/<slug>/... and /api/v1/public/<slug>/...)
+    path('api/v1/', include('apps.tickets.urls')),
+
     # API documentation
     path('api/schema/', SpectacularAPIView.as_view(), name='api-schema'),
     path('api/docs/', SpectacularSwaggerView.as_view(url_name='api-schema'), name='api-docs'),

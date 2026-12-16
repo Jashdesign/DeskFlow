@@ -194,7 +194,7 @@ def _ensure_not_last_active_admin(membership):
         raise LastActiveAdminError(LAST_ACTIVE_ADMIN)
 
 
-def hash_invitation_token(token):
+def hash_token(token):
     # The token has 256 bits of randomness, so a fast hash is enough: a leaked
     # digest can't be turned back into a working link.
     return hashlib.sha256(token.encode()).hexdigest()
@@ -217,7 +217,7 @@ def invite_employee(*, organization, email, role, invited_by):
                 email=email,
                 role=role,
                 invited_by=invited_by,
-                token_digest=hash_invitation_token(token),
+                token_digest=hash_token(token),
                 expires_at=timezone.now() + timedelta(seconds=settings.INVITATION_TIMEOUT),
             )
             transaction.on_commit(lambda: send_invitation_email(invitation, token), robust=True)
@@ -239,7 +239,7 @@ def resend_invitation(invitation):
             _ensure_not_closed(invitation)
             _ensure_can_invite(invitation.organization, invitation.email, excluding=invitation)
             invitation.status = InvitationStatus.PENDING
-            invitation.token_digest = hash_invitation_token(token)
+            invitation.token_digest = hash_token(token)
             invitation.expires_at = timezone.now() + timedelta(seconds=settings.INVITATION_TIMEOUT)
             invitation.save(update_fields=["status", "token_digest", "expires_at", "updated_at"])
             transaction.on_commit(lambda: send_invitation_email(invitation, token), robust=True)
@@ -283,7 +283,7 @@ def get_open_invitation(token, *, lock=False):
     With lock=True the row stays locked until the transaction ends.
     """
     invitations = Invitation.objects.select_for_update() if lock else Invitation.objects.all()
-    invitation = invitations.filter(token_digest=hash_invitation_token(token)).first()
+    invitation = invitations.filter(token_digest=hash_token(token)).first()
     if invitation is None or not invitation.organization.is_active:
         raise InvalidInvitationToken(INVITATION_INVALID)
     if invitation.status == InvitationStatus.ACCEPTED:

@@ -199,6 +199,24 @@ class CompanyRegistrationTests(RegistrationTestCase):
                 self.assertFalse(User.objects.exists())
                 self.assertNothingCreated()
 
+    def test_emails_longer_than_254_characters_are_rejected(self):
+        # Django accepts addresses of up to 320 characters; the columns hold 254.
+        too_long = "a" * 243 + "@example.com"
+        for field in ("company_email", "admin_email"):
+            with self.subTest(field=field):
+                response = self.register(**{field: too_long})
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.json(), {field: ["Ensure this field has no more than 254 characters."]}
+                )
+                self.assertFalse(User.objects.exists())
+                self.assertNothingCreated()
+
+        longest = "b" * 242 + "@example.com"
+        response = self.register(company_email=longest, admin_email=longest)
+        self.assertEqual(response.status_code, 201, response.content)
+
     def test_required_fields_are_reported(self):
         response = self.client.post(REGISTER_URL, {}, format="json")
 
