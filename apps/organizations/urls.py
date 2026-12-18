@@ -5,10 +5,12 @@ from rest_framework.routers import SimpleRouter
 
 from .views import (
     CompanyRegistrationView,
+    CurrentMembershipView,
     EmailVerificationView,
     EmployeeViewSet,
     InvitationAcceptView,
     InvitationViewSet,
+    PublicOrganizationView,
 )
 
 # Staff-facing, per organisation: /api/v1/organizations/<organization_slug>/...
@@ -27,6 +29,16 @@ urlpatterns = [
         EmailVerificationView.as_view(),
         name="organization-verify-email",
     ),
+    path(
+        "organizations/<slug:organization_slug>/membership/",
+        CurrentMembershipView.as_view(),
+        name="organization-membership",
+    ),
     path("organizations/<slug:organization_slug>/", include(tenant_router.urls)),
     path("invitations/accept/", InvitationAcceptView.as_view(), name="invitation-accept"),
+    path(
+        "public/<slug:organization_slug>/organization/",
+        PublicOrganizationView.as_view(),
+        name="public-organization",
+    ),
 ]

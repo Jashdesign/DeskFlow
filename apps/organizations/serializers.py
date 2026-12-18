@@ -42,6 +42,22 @@ class RegisteredOrganizationSerializer(serializers.ModelSerializer):
         fields = ("name", "slug", "email", "portal_url")
 
 
+class OrganizationSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Organization
+        fields = ("name", "slug")
+        read_only_fields = fields
+
+
+class CurrentMembershipSerializer(serializers.ModelSerializer):
+    organization = OrganizationSummarySerializer(read_only=True)
+
+    class Meta:
+        model = Membership
+        fields = ("id", "role", "organization")
+        read_only_fields = fields
+
+
 class RegisteredAdminSerializer(serializers.ModelSerializer):
     verification_required = serializers.SerializerMethodField()
 

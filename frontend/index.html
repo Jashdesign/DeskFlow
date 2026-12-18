@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Verification, invitation and reset links carry tokens in the path:
+         never send the page URL as a Referer, not even to the API. -->
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="DeskFlow is a helpdesk for support teams and their customers." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>DeskFlow</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

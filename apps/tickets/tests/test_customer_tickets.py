@@ -138,6 +138,20 @@ class CustomerTicketAccessTests(CustomerTicketTestCase):
             self.client.get(self.tickets_url("1/", organization=self.xyz)).json()["subject"], "Mine at XYZ"
         )
 
+    def test_list_filters_by_status_within_the_customers_own_tickets(self):
+        resolved = self.create_ticket(subject="Resolved", status=TicketStatus.RESOLVED)
+        self.create_ticket(self.dave, subject="Dave's resolved", status=TicketStatus.RESOLVED)
+
+        response = self.client.get(self.tickets_url(), {"status": "RESOLVED"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["count"], 1)
+        self.assertEqual([t["number"] for t in response.json()["results"]], [resolved.number])
+        open_tickets = self.client.get(self.tickets_url(), {"status": "OPEN"}).json()["results"]
+        self.assertEqual([t["subject"] for t in open_tickets], ["Mine"])
+        response = self.client.get(self.tickets_url(), {"status": "LOST"})
+        self.assertEqual((response.status_code, response.json()), (400, {"status": ['"LOST" is not a valid choice.']}))
+
     def test_staff_and_outsiders_have_no_customer_view(self):
         for member in (self.abc_agent, self.xyz_admin):
             with self.subTest(email=member.user.email):

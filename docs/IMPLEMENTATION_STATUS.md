@@ -2,7 +2,7 @@
 
 Legend: `[x]` done **and verified** · `[ ]` not done / not verified
 
-Last verified: 2026-12-16
+Last verified: 2026-12-17
 
 ---
 
@@ -651,3 +651,111 @@ Redis 7 and Celery 5.7.0. Resolves the Module 03 limitation "No notifications to
 - Tickets created before Module 04 get SLA tracking without deadlines
 - Emails are plain text and can be delivered twice in rare worker failures (at least once)
 - No notification UI or real-time push; clients poll the API
+
+---
+
+## Module 05 - Frontend (Public Website, Staff App, Customer Portals)
+
+Branch: `feat/module-5-frontend-staff-customer-portal`. `frontend/` is a React 19 + TypeScript (strict) + Vite
+single-page app; see the README's "Frontend (React)" section.
+
+### Foundation
+
+- [x] Vite, Tailwind CSS 4, React Router 7 (lazy pages), TanStack Query 5, Axios, React Hook Form + Zod,
+      Lucide; `package-lock.json` committed, `node_modules/` and `dist/` ignored
+- [x] Site resolution from the host (`VITE_ROOT_DOMAIN`): website, `app.` staff host, `<slug>.` portals; path
+      mode locally (`/`, `/app/`, `/portal/<slug>/`); reserved and malformed labels never become portals
+- [x] One typed API layer (`src/api/`); pages never call Axios directly; DRF `next` links never followed
+- [x] Errors: field errors mapped onto forms, per-file attachment errors, throttling turned into a wait time,
+      server error bodies never shown
+- [x] Vite dev proxy for `/api` (no CORS change); `frontend/.env.example` with public-only variables
+
+### Authentication
+
+- [x] Access token in memory, refresh token in `sessionStorage` (never `localStorage`, cookies or URLs)
+- [x] Single-flight refresh for concurrent `401`s, one retry per request, no loop; a rejected refresh token ends
+      the session with a notice; network errors and rate limits keep it
+- [x] Session restored on reload; sign-out revokes the refresh token on the server
+- [x] Staff sign-in checks the membership of the chosen workspace (`organizations/<slug>/membership/`);
+      customer accounts are pointed to their portal
+- [x] Email-link pages: email verification (explicit button), password reset request and confirmation,
+      invitation acceptance (new account without a token; existing account signs in first)
+
+### Public website
+
+- [x] Landing page (product, features, how it works, staff and customer use cases, calls to action) without
+      pricing, testimonials, logos, customer counts or invented claims
+- [x] Company registration mirroring the API's validation; shows the workspace and portal address and asks for
+      email verification
+
+### Staff app
+
+- [x] Shell: sidebar and mobile drawer, organisation name and role, notification bell, user menu
+      (preferences, switch workspace, sign out); navigation by role
+- [x] Dashboard: six ticket counts and recent tickets, each a real API count
+- [x] Tickets: debounced search, status/priority/category/assignee/unassigned filters and page kept in the URL
+- [x] Ticket detail: description, conversation, internal notes, attachments (authenticated downloads), history
+      (automatic changes shown as "DeskFlow automation"); status, priority, category and assignee updates;
+      replies and internal notes with attachments; comment text never rendered as HTML
+- [x] Team: members with search, role and status filters; Company Admins invite, resend, revoke, change roles,
+      deactivate and reactivate (with confirmations; last-admin errors shown); agents see the list only
+- [x] Categories: create, rename, activate/deactivate, delete with the API's "in use" error; read-only for agents
+- [x] Notifications centre and preferences; automation settings (API ranges, resolution not shorter than first
+      response, calendar-time explanation, auto-close off by default) and assignment rules (Company Admins)
+
+### Customer portal
+
+- [x] Organisation name from `public/<slug>/organization/`; unknown or inactive organisations show "not found"
+- [x] Sign-in, overview with counts by status, ticket list with status filter, ticket conversation with reply,
+      close and reopen; closed tickets can't be answered
+- [x] New ticket: visitors send a request confirmed by email (no attachments); signed-in users create the
+      ticket with attachments; staff of the organisation are pointed to the staff app
+- [x] Request confirmation: new account with a password (no token sent); an existing account signs in and
+      confirms with its token; never a second account
+- [x] Shows only what the customer API returns: no internal notes, priority, assignee, history or staff emails
+
+### Backend changes (minimal, additive)
+
+- [x] `GET organizations/<slug>/membership/`: the caller's own membership (any active member; `403` otherwise)
+- [x] `GET public/<slug>/organization/`: name and slug of an active organisation, no authentication
+- [x] Optional `status` filter on the customer ticket list (invalid values `400`)
+- [x] Local defaults: `FRONTEND_URL=http://localhost:5173`, `ORGANIZATION_PORTAL_URL=http://localhost:5173/portal/{slug}`
+- [x] drf-spectacular enum names pinned (`MembershipRoleEnum`, `RoleEnum`) so the schema stays warning-free
+- [x] Tests: `apps/organizations/tests/test_organization_info.py` (new), status filter in
+      `apps/tickets/tests/test_customer_tickets.py`, documented paths and security in `config/tests.py`
+- [x] No migrations; no changes to Celery, PostgreSQL or Docker Compose services; `frontend/` excluded from the
+      backend image (`.dockerignore`)
+
+### Deployment
+
+- [x] `frontend/Dockerfile` (Node build, Nginx runtime) and `frontend/nginx.conf.template` (SPA fallback, `/api/`
+      proxy to `API_UPSTREAM`, `Referrer-Policy: no-referrer`, long caching for hashed assets)
+- [ ] Image built and run (not done in this module: it needs the Node and Nginx base images)
+- [ ] DNS, TLS and wildcard hosts for subdomain routing (infrastructure, out of scope)
+
+### Verification
+
+- [x] Frontend: `npm run lint` (0 problems), `npm run typecheck`, `npm test` (8 files, **48 tests passed**) and
+      `npm run build` all pass; tests use MSW mocks of the documented API, in jsdom
+- [x] Tests cover site resolution, token refresh (single flight, no loop, session end), sign-in, session restore,
+      sign-out revocation, registration, email verification, invitations, dashboard counts, URL filters, ticket
+      detail (plain-text comments, internal notes, history), agent restrictions, invitations, last-admin and
+      category errors, automation ranges, the portal (visitor request, conversation, closed tickets, staff
+      notice, confirmation with a new or existing account) and notifications
+- [x] Backend on PostgreSQL (`test_deskflow_db`, `--keepdb`): 364 tests (357 before, 7 new), **363 passed, 0 skipped**;
+      `config.tests.RedisCacheTests` errored because Redis wasn't running (Docker Desktop stopped). It needs a
+      live Redis and passed in the earlier full run of this module
+- [ ] `config.tests.RedisCacheTests` re-run with Redis running (`docker compose up -d redis`)
+- [x] `check`, `makemigrations --check`, `migrate --check` and `spectacular --validate --fail-on-warn` pass
+- [x] Real HTTP: `/api/health/` answered through the `vite preview` proxy exactly as Django answered directly;
+      deep links fall back to the app; unknown `/api` paths reach Django, not the app
+- [ ] Full browser flows against the real API (not run: no browser automation in this module, and no test data
+      was created in `deskflow_db`)
+
+### Known limitations
+
+- Sessions are per tab (`sessionStorage`); signing out ends only that tab's session
+- One staff workspace per tab
+- No real-time push: the unread count is polled every 60 seconds
+- After a password reset the page links to the staff sign-in; customers sign in from their portal
+- Automated tests run in jsdom; layouts were not checked in real browsers or devices in this module

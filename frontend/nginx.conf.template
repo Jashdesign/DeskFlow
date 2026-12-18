@@ -1,0 +1,31 @@
+# ${API_UPSTREAM} is filled in when the container starts (nginx image templates).
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+
+    # Email links carry tokens in their paths: never pass them on in a Referer.
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+
+    location /api/ {
+        proxy_pass ${API_UPSTREAM};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Up to five attachments of 10 MB each, plus the form fields.
+        client_max_body_size 55m;
+    }
+
+    # Built files have content hashes in their names, so they can be cached for good.
+    location /assets/ {
+        expires 1y;
+    }
+
+    # Every other path is a route of the single-page app.
+    location / {
+        expires -1;
+        try_files $uri /index.html;
+    }
+}
