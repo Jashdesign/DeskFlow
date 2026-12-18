@@ -38,6 +38,7 @@ from .serializers import (
     CustomerCommentCreateSerializer,
     CustomerCommentSerializer,
     CustomerTicketCreateSerializer,
+    CustomerTicketFilterSerializer,
     CustomerTicketListSerializer,
     CustomerTicketSerializer,
     StaffCommentCreateSerializer,
@@ -429,7 +430,15 @@ class StaffTicketViewSet(OrganizationScopedMixin, ListModelMixin, RetrieveModelM
             "Your tickets in this organization, most recently active first. "
             "Paginated (20 per page)." + CUSTOMER_ONLY
         ),
-        responses={200: CustomerTicketListSerializer, **CUSTOMER_ERRORS},
+        parameters=[CustomerTicketFilterSerializer],
+        responses={
+            200: CustomerTicketListSerializer,
+            400: OpenApiResponse(
+                description="Invalid filter value.",
+                examples=[OpenApiExample("Bad status", value={"status": ['"LOST" is not a valid choice.']})],
+            ),
+            **CUSTOMER_ERRORS,
+        },
     ),
     retrieve=extend_schema(
         tags=[CUSTOMER_TICKETS_TAG],
@@ -467,7 +476,11 @@ class CustomerTicketViewSet(OrganizationContextMixin, CreateModelMixin, ListMode
         tickets = Ticket.objects.filter(
             organization=self.organization, customer=self.request.membership
         ).select_related("category").order_by("-updated_at", "-pk")
-        if self.action == "retrieve":
+        if self.action == "list":
+            filters = CustomerTicketFilterSerializer(data=self.request.query_params.dict())
+            filters.is_valid(raise_exception=True)
+            tickets = tickets.filter(**filters.validated_data)
+        elif self.action == "retrieve":
             tickets = with_conversation(tickets)
         return tickets
 

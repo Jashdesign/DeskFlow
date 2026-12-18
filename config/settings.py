@@ -122,8 +122,11 @@ SPECTACULAR_SETTINGS = {
     # passwords are never shown in response bodies.
     'COMPONENT_SPLIT_REQUEST': True,
     'SCHEMA_PATH_PREFIX': r'/api/v[0-9]+',
-    # Invitations and tickets both have a "status" field.
+    # Invitations and tickets both have a "status" field; employee and
+    # membership serializers both have a "role" field with different choices.
     'ENUM_NAME_OVERRIDES': {
+        'MembershipRoleEnum': 'apps.organizations.models.MembershipRole',
+        'RoleEnum': 'apps.organizations.models.EMPLOYEE_ROLE_CHOICES',
         'InvitationStatusEnum': 'apps.organizations.models.InvitationStatus',
         'TicketStatusEnum': 'apps.tickets.models.TicketStatus',
     },
@@ -140,7 +143,8 @@ DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default='DeskFlow <no-reply@deskf
 # Reset links expire after 1 hour (Django's default is 3 days).
 PASSWORD_RESET_TIMEOUT = 60 * 60
 # Reset emails link to <FRONTEND_URL>/reset-password/<uid>/<token>/
-FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:3000')
+# The default is the local Vite dev server of the frontend/ app.
+FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:5173')
 
 # Company Admin email-verification links expire after 24 hours.
 EMAIL_VERIFICATION_TIMEOUT = 60 * 60 * 24
@@ -148,7 +152,8 @@ EMAIL_VERIFICATION_TIMEOUT = 60 * 60 * 24
 # expire after 72 hours.
 INVITATION_TIMEOUT = 60 * 60 * 72
 # "{slug}" is replaced with the organisation's slug, e.g. https://{slug}.example.com
-ORGANIZATION_PORTAL_URL = env('ORGANIZATION_PORTAL_URL', default='http://localhost:3000/{slug}')
+# Locally the frontend serves each portal under /portal/<slug>/.
+ORGANIZATION_PORTAL_URL = env('ORGANIZATION_PORTAL_URL', default='http://localhost:5173/portal/{slug}')
 # Ticket requests from visitors link to <portal URL>/confirm-request/<token>/
 # and expire after 24 hours.
 TICKET_SUBMISSION_TIMEOUT = 60 * 60 * 24

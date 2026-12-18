@@ -1,9 +1,9 @@
 # DeskFlow
 
 DeskFlow is a **multi-tenant customer support SaaS** built with Django and
-Django REST Framework. Organisations will be able to manage support tickets,
-agents, customers, notifications, automation rules and reports from a single
-REST API.
+Django REST Framework, with a React frontend in `frontend/`. Organisations
+manage support tickets, agents, customers, notifications and automation rules
+through a single REST API; reports come in a later module.
 
 > **Status:** Modules 01 (project setup), 02 (authentication & organisation
 > management), 03 (customer onboarding & ticket management) and 04
@@ -14,6 +14,8 @@ REST API.
 > internal notes, attachments, ticket history, in-app and email
 > notifications, category-based assignment, SLA tracking and escalation,
 > customer reminders and automatic closing, run in the background by Celery.
+> Module 05 adds the [frontend](#frontend-react): the public website with
+> company registration, the staff app and the customer portals.
 > See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
 ---
@@ -32,6 +34,7 @@ REST API.
 | Containers | Docker + Docker Compose |
 | Background tasks | Celery 5.7 (worker + Beat scheduler) |
 | Cache & broker | Redis 7: API rate-limit counters (database 1), Celery broker (database 0) |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, React Router 7, TanStack Query 5 (see [Frontend](#frontend-react)) |
 
 ## Project structure
 
@@ -93,6 +96,20 @@ DeskFlow/
 │   ├── wsgi.py / asgi.py
 ├── docs/
 │   └── IMPLEMENTATION_STATUS.md
+├── frontend/            # React single-page app (website, staff app, customer portals)
+│   ├── src/
+│   │   ├── api/                     # Typed API client: tokens, refresh, errors, one module per area
+│   │   ├── auth/                    # Session state, sign-in form
+│   │   ├── config/                  # Environment, site resolution (host or path)
+│   │   ├── components/              # UI kit, layouts, ticket and notification components
+│   │   ├── public/, account/        # Website, registration, email-link pages
+│   │   ├── staff/                   # Staff app pages
+│   │   ├── portal/                  # Customer portal pages
+│   │   ├── test/                    # Test setup, MSW server, fixtures
+│   │   ├── routes.tsx, main.tsx
+│   ├── .env.example                 # VITE_API_BASE_URL, VITE_ROOT_DOMAIN
+│   ├── Dockerfile, nginx.conf.template
+│   └── package.json, package-lock.json, vite.config.ts, eslint.config.js
 ├── .env.example         # Template for your local .env
 ├── Dockerfile
 ├── docker-compose.yml
@@ -171,8 +188,8 @@ Then open `.env` and fill in real values:
 | `JWT_SIGNING_KEY` | Signs JWTs; long, random, **different from `SECRET_KEY`** | *(secret)* |
 | `EMAIL_BACKEND` | *(optional)* Django email backend; defaults to the console | `django.core.mail.backends.console.EmailBackend` |
 | `DEFAULT_FROM_EMAIL` | *(optional)* sender address | `DeskFlow <no-reply@deskflow.local>` |
-| `FRONTEND_URL` | *(optional)* base URL used in password-reset, email-verification and invitation links | `http://localhost:3000` |
-| `ORGANIZATION_PORTAL_URL` | *(optional)* portal URL pattern; `{slug}` is replaced with the organisation's slug | `https://{slug}.your-domain.com` |
+| `FRONTEND_URL` | *(optional)* frontend origin used in password-reset, email-verification, invitation and staff ticket links; defaults to the Vite dev server | `http://localhost:5173` |
+| `ORGANIZATION_PORTAL_URL` | *(optional)* portal URL pattern; `{slug}` is replaced with the organisation's slug; defaults to the local frontend's `/portal/{slug}` | `https://{slug}.your-domain.com` |
 | `REDIS_CACHE_URL` | *(optional)* Redis cache for rate-limit counters | `redis://127.0.0.1:6379/1` |
 | `CELERY_BROKER_URL` | *(optional)* Redis database for Celery's task queue; must differ from the cache's | `redis://127.0.0.1:6379/0` |
 | `NUM_PROXIES` | *(optional)* trusted reverse proxies in front of Django; `0` ignores `X-Forwarded-For` | `0` |
@@ -222,6 +239,7 @@ python manage.py runserver
 - API health check: <http://127.0.0.1:8000/api/health/>
 - API documentation (Swagger UI): <http://127.0.0.1:8000/api/docs/>
 - Django admin: <http://127.0.0.1:8000/admin/>
+- Web app: start it as described in [Frontend](#frontend-react), then open <http://localhost:5173/>
 
 Emails and automation run in Celery, which needs Redis
 (`docker compose up -d redis`) and two more terminals with the virtual
@@ -335,8 +353,8 @@ slug. The unique constraint rejects the second one, and the company
 registration service retries it with a fresh slug (see below).
 
 Each organisation's portal URL is built from `ORGANIZATION_PORTAL_URL` by
-replacing `{slug}` (default `http://localhost:3000/{slug}`), so no production
-domain is hard-coded.
+replacing `{slug}` (default `http://localhost:5173/portal/{slug}`, the local
+frontend), so no production domain is hard-coded.
 
 A few slugs are never generated because they would clash with fixed routes
 or platform host names: `admin`, `api`, `app`, `register`, `verify-email`,
@@ -418,6 +436,18 @@ string or request body.
 Employee management, invitations, staff tickets, notifications and
 automation use the staff route shape; the customer portal uses the public
 one.
+
+Two lookups let the frontend show the right pages:
+
+| Method & path | Auth | Returns |
+|---|---|---|
+| `GET organizations/<slug>/membership/` | JWT, any active member | the caller's own membership: `{id, role, organization: {name, slug}}`; `403` for anyone else |
+| `GET public/<slug>/organization/` | none | `{name, slug}` of an active organisation, for the portal header; `404` otherwise |
+
+The login response carries no organisation data, so the staff app asks for a
+workspace (the organisation slug) and checks the membership with the first
+endpoint. Either answer only decides what the frontend shows: every other
+endpoint still checks the membership itself.
 
 ### How it works
 
@@ -714,7 +744,7 @@ Active Company Admins and Support Agents (`IsOrganizationStaff`).
 | Method & path | Purpose |
 |---|---|
 | `POST public/<slug>/tickets/` | Open a ticket (any logged-in user; JWT required) |
-| `GET public/<slug>/tickets/` | Your tickets in this organisation |
+| `GET public/<slug>/tickets/` | Your tickets in this organisation (optional `?status=` filter) |
 | `GET public/<slug>/tickets/<number>/` | Your ticket, public replies and their files |
 | `POST public/<slug>/tickets/<number>/close/` | Close it (any status except `CLOSED`) |
 | `POST public/<slug>/tickets/<number>/reopen/` | `RESOLVED` → `OPEN` only |
@@ -966,7 +996,7 @@ on two workers at once, never repeats an action.
 - No business hours or holiday calendars.
 - One reminder per waiting period.
 - Emails are plain text and can arrive twice in rare failures (see above).
-- No notification UI or real-time push; clients poll the API.
+- No real-time push: the frontend polls the unread count every 60 seconds.
 
 ---
 
@@ -1085,7 +1115,7 @@ docs, are never throttled.
 | `password_reset_confirm` | `POST /api/v1/auth/password-reset/confirm/` | 10/hour | IP address |
 | `registration` | `POST /api/v1/organizations/register/` | 5/hour | IP address |
 | `email_verification` | `POST /api/v1/organizations/verify-email/` | 10/hour | IP address |
-| `user` | `GET /api/v1/auth/me/`, employee management, listing and revoking invitations, categories, staff tickets, customer portal reads, comments, downloads | 100/minute | user (IP address for the public category list) |
+| `user` | `GET /api/v1/auth/me/`, membership lookup, employee management, listing and revoking invitations, categories, staff tickets, customer portal reads, comments, downloads | 100/minute | user (IP address for the public category list and organisation details) |
 | `invitation` | sending and resending invitations (shared counter) | 10/hour | user (admin) |
 | `invitation_accept` | `POST /api/v1/invitations/accept/` | 10/hour | IP address (user when a JWT is sent) |
 | `ticket_create` | `POST /api/v1/public/<slug>/tickets/` | 20/hour | user |
@@ -1174,6 +1204,149 @@ GET /api/health/
 ```powershell
 curl.exe http://127.0.0.1:8000/api/health/
 ```
+
+---
+
+## Frontend (React)
+
+`frontend/` is a single-page app that only talks to the API above. It has
+three parts: the public website (with company registration), the staff app
+for Company Admins and Support Agents, and one customer portal per
+organisation.
+
+| Concern | Choice |
+|---|---|
+| Language & build | TypeScript (strict), Vite |
+| UI | React 19, Tailwind CSS 4, Lucide icons |
+| Routing | React Router 7, pages loaded on first visit |
+| Server data | TanStack Query 5 over one Axios client (`src/api/`) |
+| Forms | React Hook Form + Zod, mirroring the API's validation (the API stays the authority) |
+| Tests | Vitest, Testing Library, user-event, MSW (mocked API) |
+
+### Running it locally
+
+Requires Node.js 22.13 or newer. Start Django on `127.0.0.1:8000` (step 8),
+then:
+
+```powershell
+cd frontend
+npm ci
+npm run dev        # http://localhost:5173
+```
+
+Vite forwards `/api` to `http://127.0.0.1:8000`, so the browser only talks to
+its own origin and Django needs no CORS settings. Django's email links
+already point here (`FRONTEND_URL` defaults to `http://localhost:5173`).
+
+| Script | What it does |
+|---|---|
+| `npm run dev` | Development server with the API proxy |
+| `npm run build` | Type-checks, then builds to `frontend/dist/` |
+| `npm run preview` | Serves the build on port 4173, with the same proxy |
+| `npm run lint` | ESLint (type-aware rules, React hooks rules) |
+| `npm run typecheck` | `tsc -b` |
+| `npm test` | Vitest, once; `npm run test:watch` to keep it running |
+
+On Windows, run `npm test` from PowerShell or Command Prompt: under Git Bash,
+Vitest can fail with "failed to find the runner".
+
+### Configuration (`frontend/.env.example`)
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `VITE_API_BASE_URL` | Where the browser sends API requests | `/api/v1` |
+| `VITE_ROOT_DOMAIN` | Root domain for subdomain routing in production, e.g. `deskflow.com`; empty for path routing | *(empty)* |
+
+`VITE_` variables are compiled into the JavaScript that every visitor
+downloads: never put secrets in them. Copy the file to `.env.local` to
+override values; real env files are ignored by Git.
+
+### Sites and pages
+
+The host name only decides which pages are shown (`src/config/site.ts`). The
+API decides who may see what, on every request.
+
+| Part | Local (`VITE_ROOT_DOMAIN` empty) | Production (`VITE_ROOT_DOMAIN=deskflow.com`) |
+|---|---|---|
+| Public website, `/register` | `http://localhost:5173/` | `deskflow.com`, `www.deskflow.com` |
+| Staff app | `/app/...` | `app.deskflow.com` |
+| Customer portal of `<slug>` | `/portal/<slug>/...` | `<slug>.deskflow.com` |
+
+Host labels that aren't valid slugs, and the reserved `www`, `app` and `api`,
+are never treated as portals.
+
+- **Staff app:** sign-in (workspace, email, password), dashboard, tickets
+  (search and filters kept in the URL), ticket detail (conversation, internal
+  notes, attachments, history, status/priority/category/assignee), notifications,
+  team (members; invitations for Company Admins), categories (read-only for
+  agents), notification preferences, automation (Company Admins only).
+- **Customer portal:** home, sign-in, overview with ticket counts, my tickets
+  (status filter), ticket conversation (reply, close, reopen), new ticket (a
+  request confirmed by email for visitors, attachments for signed-in
+  customers), request confirmation, notifications, notification preferences.
+- **Email links**, served on every host: `/verify-email/<token>/`,
+  `/reset-password/<uid>/<token>/`, `/accept-invitation/<token>/`,
+  `/organizations/<slug>/tickets/<number>/` (opens the ticket in the staff
+  app), and `<portal>/confirm-request/<token>/` and `<portal>/tickets/<number>/`.
+
+Navigation shows Company Admins and Support Agents only what their role can
+use, but that is a convenience: the API refuses the rest regardless.
+
+### Sessions and security in the browser
+
+- **Tokens.** The access token is kept in memory only. The refresh token is
+  kept in `sessionStorage`, so a reload restores the session but a new tab
+  signs in again. Tokens are never written to `localStorage`, cookies, URLs or
+  logs.
+- **Refreshing.** On a `401`, one refresh request runs at a time and every
+  waiting request is retried once with the new token. A rejected refresh
+  token ends the session, and the sign-in page says so. Network errors and
+  rate limits keep the session for a later try.
+- **Signing out** revokes the refresh token with `POST /api/v1/auth/logout/`,
+  refreshing first if the access token has expired, so the token that is
+  still valid is the one revoked.
+- **Workspace.** The login response has no organisation data. The staff app
+  asks for the workspace and checks `GET organizations/<slug>/membership/`;
+  customers and visitors of a portal never pick an organisation, the URL
+  names it.
+- **Untrusted text.** Comments, notes and notifications are shown as text,
+  never as HTML; line breaks are kept.
+- **Files.** Attachments are downloaded with the user's token and saved from
+  a temporary `blob:` URL; there are no public file links. Type, size and
+  count are checked before uploading, and again by the API.
+- **Errors.** Validation messages from the API appear next to their fields.
+  Server errors are shown as a generic message, never their body.
+- **Referrer.** Email links carry tokens in their paths, so pages send no
+  `Referer` header (`<meta name="referrer" content="no-referrer">`).
+- **Notifications.** The bell polls the unread count every 60 seconds; a
+  changed count reloads the notification lists.
+
+### Production image
+
+`frontend/Dockerfile` builds the app and serves it with Nginx, which sends
+every unknown path to `index.html` and forwards `/api/` to `API_UPSTREAM`
+(default `http://web:8000`, the `web` service of `docker-compose.yml`). The
+`VITE_` values are build arguments:
+
+```powershell
+docker build -t deskflow-frontend --build-arg VITE_ROOT_DOMAIN=deskflow.com frontend
+```
+
+The image is not part of `docker-compose.yml`. For subdomain routing in
+production you also need wildcard DNS and TLS for `*.deskflow.com`, Django's
+`ALLOWED_HOSTS` set to those hosts, `FRONTEND_URL=https://app.deskflow.com`
+(account and staff links open on the staff host) and
+`ORGANIZATION_PORTAL_URL=https://{slug}.deskflow.com`.
+
+### Known limitations
+
+- Sessions are per tab: a new tab needs a new sign-in, and signing out ends
+  only that tab's session.
+- A staff tab works in one workspace at a time ("Switch workspace" in the
+  user menu changes it).
+- After a password reset the page offers the staff sign-in; customers sign
+  in from their organisation's portal.
+- No real-time updates: notifications are polled.
 
 ---
 

@@ -33,6 +33,9 @@ celerybeat-schedule*
 Thumbs.db
 .DS_Store
 
+# The React frontend has its own image (frontend/Dockerfile)
+frontend/
+
 # Docker files themselves
 Dockerfile
 docker-compose.yml

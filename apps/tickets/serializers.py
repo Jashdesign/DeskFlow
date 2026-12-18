@@ -263,6 +263,12 @@ class StaffTicketFilterSerializer(serializers.Serializer):
         return attrs
 
 
+class CustomerTicketFilterSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=TicketStatus.choices, required=False, help_text="Only tickets with this status."
+    )
+
+
 class TicketHistorySerializer(serializers.ModelSerializer):
     actor = MemberSummarySerializer(read_only=True, allow_null=True)
 

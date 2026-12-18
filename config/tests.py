@@ -131,6 +131,8 @@ class ApiDocumentationTests(TestCase):
             "/api/v1/auth/me/",
             "/api/v1/organizations/register/",
             "/api/v1/organizations/verify-email/",
+            "/api/v1/organizations/{organization_slug}/membership/",
+            "/api/v1/public/{organization_slug}/organization/",
             "/api/v1/organizations/{organization_slug}/members/",
             "/api/v1/organizations/{organization_slug}/members/{membership_id}/",
             "/api/v1/organizations/{organization_slug}/members/{membership_id}/role/",
@@ -190,12 +192,15 @@ class ApiDocumentationTests(TestCase):
         # Tenant endpoints need a token; accepting an invitation works with or without one.
         members = paths["/api/v1/organizations/{organization_slug}/members/"]["get"]
         self.assertEqual(members["security"], [{"jwtAuth": []}])
+        membership = paths["/api/v1/organizations/{organization_slug}/membership/"]["get"]
+        self.assertEqual(membership["security"], [{"jwtAuth": []}])
         self.assertEqual(paths["/api/v1/invitations/accept/"]["post"]["security"], [{"jwtAuth": []}, {}])
         # Customer portal: tickets need a token, the visitor form doesn't, and
         # confirming a visitor's request works with or without one.
         public = "/api/v1/public/{organization_slug}/"
         self.assertEqual(paths[public + "tickets/"]["post"]["security"], [{"jwtAuth": []}])
         self.assertEqual(paths[public + "categories/"]["get"]["security"], [{}])
+        self.assertEqual(paths[public + "organization/"]["get"]["security"], [{}])
         self.assertEqual(paths[public + "ticket-submissions/"]["post"]["security"], [{}])
         self.assertEqual(
             paths[public + "ticket-submissions/confirm/"]["post"]["security"], [{"jwtAuth": []}, {}]

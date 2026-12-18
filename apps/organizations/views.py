@@ -5,7 +5,7 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.filters import SearchFilter
-from rest_framework.generics import CreateAPIView, GenericAPIView
+from rest_framework.generics import CreateAPIView, GenericAPIView, RetrieveAPIView
 from rest_framework.mixins import CreateModelMixin, ListModelMixin, RetrieveModelMixin
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -16,13 +16,14 @@ from apps.accounts.serializers import DetailSerializer
 from apps.accounts.views import NOT_AUTHENTICATED_401, TOO_MANY_REQUESTS_429
 
 from . import services
-from .mixins import OrganizationScopedMixin
+from .mixins import OrganizationContextMixin, OrganizationScopedMixin
 from .models import EMPLOYEE_ROLES, Invitation, Membership
-from .permissions import IsOrganizationAdmin, IsOrganizationStaff
+from .permissions import IsOrganizationAdmin, IsOrganizationMember, IsOrganizationStaff
 from .serializers import (
     EMAIL_UNAVAILABLE,
     REGISTRATION_SUCCESS,
     CompanyRegistrationSerializer,
+    CurrentMembershipSerializer,
     EmailVerificationSerializer,
     EmployeeFilterSerializer,
     EmployeeRoleSerializer,
@@ -30,6 +31,7 @@ from .serializers import (
     InvitationAcceptSerializer,
     InvitationFilterSerializer,
     InvitationSerializer,
+    OrganizationSummarySerializer,
 )
 
 ORGANIZATIONS_TAG = "organizations"
@@ -119,7 +121,7 @@ def business_rule_error(exc):
                                 "name": "Acme Support",
                                 "slug": "acme-support",
                                 "email": "support@acme.com",
-                                "portal_url": "http://localhost:3000/acme-support",
+                                "portal_url": "http://localhost:5173/portal/acme-support",
                             },
                             "admin": {"email": "jane@acme.com", "verification_required": True},
                         },
@@ -204,6 +206,60 @@ class EmailVerificationView(GenericAPIView):
             {"detail": "Your email has been verified. You can now log in."},
             status=status.HTTP_200_OK,
         )
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=[ORGANIZATIONS_TAG],
+        summary="Get my membership",
+        description=(
+            "Your active membership in the organization: its ID, your role and the "
+            "organization's name. Frontends use it after login to choose what to show; "
+            "every endpoint still checks the membership itself."
+            "\n\n**Access:** JWT access token and an active membership, in any role, in "
+            "the organization named by `organization_slug`."
+        ),
+        responses={
+            200: CurrentMembershipSerializer,
+            401: NOT_AUTHENTICATED_401,
+            403: OpenApiResponse(
+                response=DetailSerializer,
+                description="Not an active member of this organization.",
+                examples=FORBIDDEN_403.examples[:1],
+            ),
+            404: NOT_FOUND_404,
+            429: TOO_MANY_REQUESTS_429,
+        },
+    ),
+)
+class CurrentMembershipView(OrganizationContextMixin, RetrieveAPIView):
+    serializer_class = CurrentMembershipSerializer
+    permission_classes = [IsOrganizationMember]
+    throttle_scope = "user"
+
+    def get_object(self):
+        return self.request.membership
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=[ORGANIZATIONS_TAG],
+        summary="Get a company's portal details",
+        description=(
+            "The organization's name, for its customer support portal. Unknown and "
+            "inactive organizations get the same 404.\n\n**Access:** public; no authentication."
+        ),
+        responses={200: OrganizationSummarySerializer, 404: NOT_FOUND_404, 429: TOO_MANY_REQUESTS_429},
+    ),
+)
+class PublicOrganizationView(OrganizationContextMixin, RetrieveAPIView):
+    serializer_class = OrganizationSummarySerializer
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "user"
+
+    def get_object(self):
+        return self.organization
 
 
 @extend_schema_view(
@@ -475,7 +531,7 @@ class InvitationViewSet(OrganizationScopedMixin, ListModelMixin, CreateModelMixi
                                 "name": "Acme Support",
                                 "slug": "acme-support",
                                 "email": "support@acme.com",
-                                "portal_url": "http://localhost:3000/acme-support",
+                                "portal_url": "http://localhost:5173/portal/acme-support",
                             },
                             "role": "AGENT",
                         },
