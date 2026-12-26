@@ -13,6 +13,9 @@ from django.core import signing
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.platform_admin import access
+from apps.platform_admin.services import create_default_subscription
+
 from .emails import send_invitation_email, send_verification_email
 from .models import Invitation, InvitationStatus, Membership, MembershipRole, Organization
 
@@ -67,8 +70,9 @@ def register_company(
     website="",
 ):
     """
-    Create the organisation, its inactive Company Admin and their ADMIN
-    membership together, then email a verification link once committed.
+    Create the organisation, its inactive Company Admin, their ADMIN
+    membership and the default plan's subscription together, then email a
+    verification link once committed.
 
     Returns the Membership. The slug check in Organization.save() can race
     with a concurrent registration; the unique constraint then rejects the
@@ -94,6 +98,7 @@ def register_company(
                 membership = Membership.objects.create(
                     user=admin, organization=organization, role=MembershipRole.ADMIN
                 )
+                create_default_subscription(organization)
                 token = make_email_verification_token(admin)
                 # Discarded if the transaction rolls back; robust=True logs a
                 # delivery failure instead of failing the committed registration.
@@ -164,6 +169,20 @@ def deactivate_membership(membership):
     return membership
 
 
+def reactivate_membership(membership):
+    """
+    Restore a deactivated employee's access, within the plan's staff limit.
+    Pending invitations count, so an invitation already sent can still be accepted.
+    """
+    with transaction.atomic():
+        membership = _lock_for_admin_change(membership)
+        if not membership.is_active:
+            access.ensure_can_invite_staff(membership.organization_id)
+            membership.is_active = True
+            membership.save(update_fields=["is_active", "updated_at"])
+    return membership
+
+
 def _lock_for_admin_change(membership):
     """
     Lock the membership's organisation row, then reload the membership.
@@ -212,6 +231,7 @@ def invite_employee(*, organization, email, role, invited_by):
     try:
         with transaction.atomic():
             _ensure_can_invite(organization, email)
+            access.ensure_can_invite_staff(organization.pk)
             invitation = Invitation.objects.create(
                 organization=organization,
                 email=email,
@@ -238,6 +258,7 @@ def resend_invitation(invitation):
             invitation = Invitation.objects.select_for_update().get(pk=invitation.pk)
             _ensure_not_closed(invitation)
             _ensure_can_invite(invitation.organization, invitation.email, excluding=invitation)
+            access.ensure_can_invite_staff(invitation.organization_id, excluding=invitation)
             invitation.status = InvitationStatus.PENDING
             invitation.token_digest = hash_token(token)
             invitation.expires_at = timezone.now() + timedelta(seconds=settings.INVITATION_TIMEOUT)
@@ -336,6 +357,9 @@ def accept_invitation_with_new_account(token, *, first_name, last_name, password
 
 
 def _accept(invitation, user):
+    # Pending invitations were counted when they were sent, but the plan or
+    # its limit may have changed since.
+    access.ensure_can_add_staff(invitation.organization_id)
     membership = Membership.objects.create(
         user=user, organization=invitation.organization, role=invitation.role
     )

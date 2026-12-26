@@ -38,7 +38,7 @@ export default function PortalTicketsPage() {
       ) : access === 'customer' ? (
         <TicketList />
       ) : (
-        <div className="rounded-xl border border-slate-200 bg-white">
+        <div className="rounded-xl border border-slate-200 bg-surface">
           <EmptyState title="No tickets yet" description="Your tickets will appear here after you send your first request." />
         </div>
       )}
@@ -98,11 +98,11 @@ function TicketList() {
       ) : tickets.isError ? (
         <QueryError error={tickets.error} onRetry={() => void tickets.refetch()} />
       ) : tickets.data.results.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white">
+        <div className="rounded-xl border border-slate-200 bg-surface">
           <EmptyState icon={Inbox} title={status ? 'No tickets with this status' : 'No tickets yet'} />
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-surface shadow-sm">
           <ul className="divide-y divide-slate-100">
             {tickets.data.results.map((ticket) => (
               <li key={ticket.number}>
@@ -110,16 +110,16 @@ function TicketList() {
                   to={path(`/tickets/${ticket.number}`)}
                   className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 hover:bg-slate-50"
                 >
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 basis-full sm:flex-1">
                     <p className="truncate text-sm font-medium text-slate-900">
-                      <span className="text-slate-400">#{ticket.number}</span> {ticket.subject}
+                      <span className="text-slate-500">#{ticket.number}</span> {ticket.subject}
                     </p>
                     <p className="text-xs text-slate-500">
                       {ticket.category ? `${ticket.category.name} · ` : ''}Opened {formatDate(ticket.created_at)}
                     </p>
                   </div>
                   <StatusBadge status={ticket.status} forCustomer />
-                  <span className="w-28 text-right text-xs text-slate-500">Updated {formatRelative(ticket.updated_at)}</span>
+                  <span className="text-xs text-slate-500 sm:w-28 sm:text-right">Updated {formatRelative(ticket.updated_at)}</span>
                 </Link>
               </li>
             ))}
@@ -128,7 +128,7 @@ function TicketList() {
             <Pagination
               page={page}
               count={tickets.data.count}
-              noun={tickets.data.count === 1 ? 'ticket' : 'tickets'}
+              noun={['ticket', 'tickets']}
               onPageChange={(next) => update({ page: next })}
             />
           </div>

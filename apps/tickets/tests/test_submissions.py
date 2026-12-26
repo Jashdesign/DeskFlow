@@ -219,6 +219,24 @@ class NewAccountConfirmationTests(TicketSubmissionTestCase):
         self.assertFalse(User.objects.filter(email="late@example.com").exists())
         self.assertEqual(Ticket.objects.count(), 1)
 
+    def test_a_link_can_be_checked_without_confirming_it(self):
+        token = self.submit_and_get_token()
+
+        def check(organization=None):
+            return self.client.post(
+                public_url(organization or self.abc, "ticket-submissions/check/"), {"token": token}, format="json"
+            )
+
+        self.assertEqual(check().status_code, 204)
+        self.assertEqual(Ticket.objects.count(), 0)
+        self.assertEqual(check(self.xyz).json(), {"token": ["This confirmation link is invalid."]})
+
+        self.confirm(token, password=NEW_PASSWORD, confirm_password=NEW_PASSWORD)
+        response = check()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"token": ["This request has already been confirmed."]})
+
     def test_password_is_required_and_validated(self):
         token = self.submit_and_get_token()
 

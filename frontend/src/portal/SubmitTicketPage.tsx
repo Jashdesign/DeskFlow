@@ -227,7 +227,15 @@ function CustomerTicketForm() {
           fields={{ category: register('category'), subject: register('subject'), description: register('description') }}
           errors={errors}
         />
-        <FilePicker files={files} onChange={setFiles} error={fileError} disabled={isSubmitting} />
+        <FilePicker
+          files={files}
+          onChange={(next) => {
+            setFiles(next);
+            setFileError(null);
+          }}
+          error={fileError}
+          disabled={isSubmitting}
+        />
         <div className="flex justify-end">
           <Button type="submit" loading={isSubmitting}>
             Create ticket

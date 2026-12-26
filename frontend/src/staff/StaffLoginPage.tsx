@@ -71,7 +71,7 @@ export default function StaffLoginPage() {
       try {
         await auth.signIn(values.email, values.password);
       } catch (error) {
-        setFormError({ message: signInErrorMessage(error) });
+        setFormError({ message: signInErrorMessage(error, { forStaff: true }) });
         return;
       }
     }

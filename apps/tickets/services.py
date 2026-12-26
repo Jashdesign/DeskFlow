@@ -26,6 +26,7 @@ from apps.automation import services as automation
 from apps.notifications import services as notifications
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.organizations.services import hash_token
+from apps.platform_admin import access
 
 from .emails import send_ticket_submission_email
 from .models import (
@@ -115,14 +116,16 @@ def create_customer_ticket(*, organization, user, subject, description, category
 
 def _open_ticket(*, organization, user, subject, description, category):
     """
-    Create the ticket and its CREATED history entry. Only call this inside a
-    transaction.
+    Create the ticket and its CREATED history entry, within the plan's
+    monthly ticket limit. Only call this inside a transaction.
 
     The ticket number is allocated first, which locks the organisation row:
     one user's simultaneous first tickets then take turns, and the second
-    finds the membership the first one created.
+    finds the membership the first one created. Simultaneous tickets also
+    count one after the other, so together they can't exceed the limit.
     """
     number = allocate_ticket_number(organization)
+    access.ensure_can_create_ticket(organization.pk)
     customer = _customer_membership(organization, user)
     ticket = Ticket.objects.create(
         organization=organization,
@@ -267,7 +270,7 @@ def _snapshot(value):
     if value is None:
         return ""
     if isinstance(value, Membership):
-        return value.user.email
+        return value.user.get_full_name() or value.user.email
     return str(value)
 
 
@@ -292,7 +295,12 @@ def _deleting_stored_files_on_error():
 
 
 def _store_attachments(ticket, uploaded_by, files, stored_files, comment=None):
-    """Save validated uploads (see validators.validate_attachment) for the ticket."""
+    """
+    Save validated uploads (see validators.validate_attachment) for the
+    ticket, if the plan includes attachments and has room for them.
+    """
+    if files:
+        access.ensure_can_store_attachments(ticket.organization_id, files)
     for uploaded_file in files:
         extension = Path(uploaded_file.name).suffix.lower()
         attachment = TicketAttachment(
@@ -338,6 +346,8 @@ def submit_ticket_request(*, organization, email, first_name, last_name, subject
         # The organisation row lock makes simultaneous requests count one
         # after the other, so together they can't exceed the limit.
         Organization.objects.select_for_update().get(pk=organization.pk)
+        # Refused openly rather than dropped: the confirmation would fail too.
+        access.ensure_can_create_ticket(organization.pk)
         open_requests = TicketSubmission.objects.filter(
             organization=organization, email=email, confirmed_at__isnull=True, expires_at__gt=now
         )

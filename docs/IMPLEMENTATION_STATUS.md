@@ -2,7 +2,7 @@
 
 Legend: `[x]` done **and verified** · `[ ]` not done / not verified
 
-Last verified: 2026-12-17
+Last verified: 2026-12-18
 
 ---
 
@@ -108,7 +108,9 @@ Last verified: 2026-12-13 on branch `feat/module-2-auth-org` (not committed)
 #### Refresh - `POST /api/v1/auth/refresh/`
 
 - [x] New access token + rotated refresh token
-- [x] Old refresh token blacklisted and rejected (401)
+- [x] Old refresh token blacklisted and rejected (401) once its replacement is used
+- [x] **Fixed:** reloading a page mid-refresh signed the user out; for 30 seconds the old token is now
+      accepted again while its replacement is unused, and it gets that same replacement
 - [x] Expired, blacklisted, malformed and access-type tokens rejected (401)
 - [x] Inactive user rejected (401)
 - [x] **Fixed:** deleted user's token returned HTTP 500 (Simple JWT 5.5.1); now 401
@@ -676,6 +678,9 @@ single-page app; see the README's "Frontend (React)" section.
 - [x] Single-flight refresh for concurrent `401`s, one retry per request, no loop; a rejected refresh token ends
       the session with a notice; network errors and rate limits keep it
 - [x] Session restored on reload; sign-out revokes the refresh token on the server
+- [x] **Fixed:** Chrome's "Duplicate tab" signed one of the two tabs out about 15 minutes later; a refreshed
+      token is now handed to the other tabs of the same sign-in over a `BroadcastChannel` (random name per
+      sign-in), and taken only by a tab still holding the token it replaced
 - [x] Staff sign-in checks the membership of the chosen workspace (`organizations/<slug>/membership/`);
       customer accounts are pointed to their portal
 - [x] Email-link pages: email verification (explicit button), password reset request and confirmation,
@@ -745,7 +750,7 @@ single-page app; see the README's "Frontend (React)" section.
 - [x] Backend on PostgreSQL (`test_deskflow_db`, `--keepdb`): 364 tests (357 before, 7 new), **363 passed, 0 skipped**;
       `config.tests.RedisCacheTests` errored because Redis wasn't running (Docker Desktop stopped). It needs a
       live Redis and passed in the earlier full run of this module
-- [ ] `config.tests.RedisCacheTests` re-run with Redis running (`docker compose up -d redis`)
+- [x] `config.tests.RedisCacheTests` re-run with Redis running: passed in the Module 06 full runs (`deskflow-redis-1` healthy)
 - [x] `check`, `makemigrations --check`, `migrate --check` and `spectacular --validate --fail-on-warn` pass
 - [x] Real HTTP: `/api/health/` answered through the `vite preview` proxy exactly as Django answered directly;
       deep links fall back to the app; unknown `/api` paths reach Django, not the app
@@ -754,8 +759,138 @@ single-page app; see the README's "Frontend (React)" section.
 
 ### Known limitations
 
-- Sessions are per tab (`sessionStorage`); signing out ends only that tab's session
+- Sessions are per tab (`sessionStorage`), except that a duplicated tab shares its original's session;
+  signing out ends that session, so its duplicates are signed out at their next refresh
 - One staff workspace per tab
 - No real-time push: the unread count is polled every 60 seconds
 - After a password reset the page links to the staff sign-in; customers sign in from their portal
 - Automated tests run in jsdom; layouts were not checked in real browsers or devices in this module
+
+---
+
+## Module 06 - Platform Admin & SaaS Management
+
+Branch `feat/module-6-platform-admin-saas-features` (not committed). New app `apps/platform_admin`, platform
+pages in `frontend/src/platform/`. Verified 2026-12-18 on PostgreSQL 19.0. DeskFlow takes no payments: no
+payment gateway, checkout, invoices or automatic card charging; Platform Admins administer subscriptions by
+hand.
+
+### Access
+
+- [x] Platform Admin = active `User.is_superuser` (`IsPlatformAdmin`); anonymous `401`; `is_staff` alone,
+      organisation members and inactive superusers `403`. Created only with `createsuperuser` or the Django
+      admin; no API can grant it (registration tested)
+- [x] No tenant access for Platform Admins: tenant permissions still require an active membership (tested)
+- [x] Platform UI at `/platform/` locally and `admin.<root domain>` in production (the frontend now treats the
+      `admin` host as the platform, never a portal); sign-in with the existing JWT and no workspace; access
+      checked with the dashboard API; a refused account's new session is revoked
+
+### Models and migrations (`platform_admin.0001_initial`, `tickets.0003_ticket_org_created_idx`)
+
+- [x] `Plan`: code, name, description, optional monthly and annual prices with a currency, limits for active
+      staff, tickets per month and storage (`null` unlimited, `0` none, staff at least 1), attachments,
+      automation and SLA features, active and default flags. Check constraints on prices, currency format,
+      prices needing a currency, the staff limit and an active default; partial unique constraint: one default
+- [x] `OrganizationSubscription`: one per organisation, plan (`PROTECT`), status, billing cycle, start, current
+      period, trial end, grace period end, cancel at period end, end. Check constraints on status, cycle, trial
+      end, grace period, period-end cancellation and period order
+- [x] `PlatformAuditLog`: action, target, actor and organisation (`SET_NULL`, so entries outlive them),
+      previous and new values, time (indexed); check constraints on action and target type
+- [x] `tickets.0003`: index on (organisation, created) for the monthly ticket count
+- [x] Additive only: no data migration, no plans created, existing organisations got no subscription
+- [x] Applied to `deskflow_db` after confirming `config.settings`, the database name, `migrate --plan` (only these
+      two) and `sqlmigrate` (only new tables, their indexes and constraints, and the ticket index). Row counts
+      before and after: only `auth_permission`, `django_content_type` and `django_migrations` grew, the 3 new
+      tables are empty, no existing row changed
+
+### Platform API (`/api/v1/platform/`, class-based views, documented with drf-spectacular)
+
+- [x] Dashboard: organisation, user and ticket totals, subscriptions by status, organisations per plan, recent
+      audit activity; real counts only
+- [x] Organisations: search, status, plan and subscription filters (including none), ordering, pagination;
+      detail with profile, subscription, member and ticket counts, usage and recent activity; members
+      (read-only); idempotent suspend and activate (data kept, tenant endpoints answer `404`); no delete
+- [x] Plans: list, create, retrieve, `PATCH`, deactivate, delete (unused, non-default plans only); a new default
+      replaces the previous one in the same transaction
+- [x] Subscriptions: list (search, status, plan, cycle), assign (active plan, organisation without one), `PATCH`
+      (plan, cycle, dates, allowed status changes), cancel now or at the end of the period, renew
+- [x] Audit log: read-only list with action, organisation, actor and date filters; no passwords, tokens or
+      other secrets stored
+
+### Subscriptions and quotas
+
+- [x] Registration creates the default plan's `ACTIVE` subscription in its transaction (none without a default
+      plan), including during a concurrent default change (tested)
+- [x] Changes allowed: `ACTIVE` always, `TRIAL` until the trial end, `PAST_DUE` until the grace period end,
+      a period-end cancellation until the period end; otherwise the organisation is read-only
+- [x] Read-only organisations can still read everything; tickets, replies, files, categories, invitations,
+      automation settings and employee reactivation are refused with `403`
+- [x] Limits checked in the service layer under a lock on the organisation row: staff (inviting, resending,
+      accepting, reactivating), tickets per month (portal tickets, visitor requests and their confirmation),
+      storage (attachments); features checked when used and when automation runs
+- [x] Lapsed trials and grace periods stored as `EXPIRED` on the next platform or tenant subscription read
+- [x] Company Admins: `GET organizations/<slug>/subscription/` and `usage/` (agents and customers `403`)
+
+### Frontend
+
+- [x] Platform pages: sign-in, dashboard, organisations (search, filters, ordering and page in the URL; suspend
+      and reactivate with confirmation), organisation detail, plans (create, edit, make default, activate,
+      deactivate, delete, each with confirmation), subscriptions (assign, edit, renew, cancel, mark past due or
+      expired) and the audit log; breadcrumbs, loading, empty and error states, toasts
+- [x] Staff app **Plan & usage** (`/app/settings/plan-usage`, Company Admins only): plan, status, dates (UTC),
+      usage meters, features, notices for a read-only workspace and for limits close to or at their maximum;
+      no upgrade or payment flow
+- [x] Fixed: an API error on a form field named `code` was dropped and shown as a generic message
+- [x] Staff app and platform pages use the full screen width, aligned with the header (they were centred at
+      1280px with wide empty margins on large screens); automation settings keep a readable width
+- [x] Dark mode everywhere (public website, sign-in pages, staff app, portals, platform administration):
+      follows the device setting, with a Light / Dark / System choice in every header, kept in
+      `localStorage` and applied before the first paint; implemented by flipping the colour scales in
+      `src/index.css`, so components stay written for light mode (README, "Light and dark mode")
+
+### Changes to Modules 01-05
+
+- [x] `organizations`: registration creates the default subscription; invitations, acceptance and employee
+      reactivation check the staff limit and read-only state (the `admin` slug was already reserved)
+- [x] `tickets`: ticket creation, visitor request confirmation and attachments check limits, features and
+      read-only state; categories and ticket changes refused when read-only
+- [x] `automation`: settings and assignment rules refused when read-only; assignment, SLA, reminders and
+      auto-close skipped when the plan doesn't include them
+- [x] `config`: app registered, URLs included, `SubscriptionStatusEnum` pinned for the schema, documented paths
+      and security in `config/tests.py`
+- [x] No changes to authentication, tenant resolution or Celery tasks; no new dependencies or Compose services
+
+### Verification
+
+- [x] Full suite on PostgreSQL (`config.settings`, `test_deskflow_db`, `--keepdb`, no SQLite overrides): **433
+      passed, 0 skipped, 0 failed** (364 from Modules 01-05, 69 new), in three separate full runs
+- [x] All 30 PostgreSQL concurrency tests passed 3 of 3 repeated runs, 0 skipped. The 8 new ones run real
+      simultaneous transactions on separate connections: invitations, acceptances, tickets and uploads against
+      their limits, two default-plan changes, a registration during a default-plan change, two assignments to
+      one organisation and two suspensions. Each checks the stored rows afterwards (the one-default and
+      one-subscription constraints back them up); no timing thresholds
+- [x] `check`, `makemigrations --check`, `migrate --check` and `spectacular --validate --fail-on-warn` pass
+- [x] Redis: `deskflow-redis-1` healthy; `config.tests.RedisCacheTests` passed in the full runs. Celery
+      configuration loads with the Redis broker, 3 tasks and 2 Beat entries (unchanged); `docker compose config
+      --quiet` passes with the same 4 services
+- [x] Frontend: `npm run lint` (0 problems), `npm run typecheck`, `npm test` (10 files, **68 tests passed**, 20
+      new) and `npm run build` pass
+- [x] Dark and light mode checked in headless Chrome screenshots of the public website, staff sign-in and a
+      customer portal (signed-in pages share the same components but were not screenshotted)
+- [x] Frontend tests cover platform sign-in, refusal of other accounts, dashboard numbers, the admin host,
+      organisation list (search, filters, pages, empty and error states, confirmation before suspending),
+      suspension, plan creation, editing and deletion, the default-plan confirmation, subscription assignment
+      and cancellation, the audit log, Plan & usage (agents refused, read-only, no plan, limit reached) and
+      the theme switch
+- [ ] Browser flows against the real API (not run: no browser automation, and no test data was created in
+      `deskflow_db`)
+- [ ] Worker and Beat containers (not started in this module; Module 06 adds no tasks)
+
+### Known limitations
+
+- No payment gateway, invoices or automatic card charging; billing-provider integration and business-hours
+  SLA are future enhancements
+- Lapsed statuses are stored on the next read, without an audit entry; access always follows the dates
+- The monthly ticket limit counts calendar months in UTC, not billing periods
+- **Assign subscription** on the Subscriptions page lists up to 200 organisations without a subscription
+- The Django admin can change an organisation's `is_active` without an audit entry

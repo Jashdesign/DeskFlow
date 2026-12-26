@@ -91,7 +91,7 @@ export default function LandingPage() {
   return (
     <>
       <title>DeskFlow · Customer support for your team</title>
-      <section className="relative overflow-hidden bg-gradient-to-b from-brand-50 to-white">
+      <section className="relative overflow-hidden bg-gradient-to-b from-brand-50 to-surface">
         <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-16 sm:px-6 lg:grid-cols-2 lg:py-24">
           <div>
             <Badge tone="brand">Helpdesk for support teams</Badge>
@@ -127,7 +127,7 @@ export default function LandingPage() {
           </div>
           <ul className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {FEATURES.map(({ icon: Icon, title, text }) => (
-              <li key={title} className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+              <li key={title} className="rounded-xl border border-slate-200 bg-surface p-6 shadow-sm">
                 <span className="flex size-10 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
                   <Icon className="size-5" aria-hidden />
                 </span>
@@ -177,9 +177,9 @@ export default function LandingPage() {
       </section>
 
       <section className="px-4 pb-20 sm:px-6">
-        <div className="mx-auto max-w-6xl rounded-2xl bg-brand-700 px-6 py-12 text-center sm:px-12">
+        <div className="mx-auto max-w-6xl rounded-2xl bg-brand-700 px-6 py-12 text-center sm:px-12 dark:bg-brand-600">
           <h2 className="text-2xl font-semibold text-white sm:text-3xl">Ready to set up your helpdesk?</h2>
-          <p className="mx-auto mt-3 max-w-xl text-brand-100">
+          <p className="mx-auto mt-3 max-w-xl text-white/80">
             Registration takes a few minutes. You can invite your team as soon as your email is verified.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
@@ -233,7 +233,7 @@ function ProductSketch() {
     { tone: 'green', label: 'Resolved' },
   ] as const;
   return (
-    <div aria-hidden className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xl shadow-brand-900/5">
+    <div aria-hidden className="rounded-2xl border border-slate-200 bg-surface p-4 shadow-xl shadow-brand-900/5">
       <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
         <span className="size-2.5 rounded-full bg-slate-200" />
         <span className="size-2.5 rounded-full bg-slate-200" />

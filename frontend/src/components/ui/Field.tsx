@@ -29,7 +29,7 @@ function FieldText({ fieldId, error, hint }: { fieldId: string; error?: string; 
         </p>
       )}
       {error && (
-        <p id={`${fieldId}-error`} className="mt-1.5 text-sm text-red-600">
+        <p id={`${fieldId}-error`} className="mt-1.5 text-sm text-red-700">
           {error}
         </p>
       )}

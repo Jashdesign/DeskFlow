@@ -1,5 +1,7 @@
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const utcDateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+const utcDateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const relativeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 
 const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -19,6 +21,15 @@ export function formatDate(iso: string) {
   return dateFormat.format(new Date(iso));
 }
 
+/** Subscription dates are set by UTC day, the API's time zone. */
+export function formatUtcDate(iso: string) {
+  return utcDateFormat.format(new Date(iso));
+}
+
+export function formatUtcDateTime(iso: string) {
+  return `${utcDateTimeFormat.format(new Date(iso))} UTC`;
+}
+
 export function formatRelative(iso: string) {
   const seconds = Math.round((new Date(iso).getTime() - Date.now()) / 1000);
   for (const [unit, size] of RELATIVE_UNITS) {
@@ -30,7 +41,20 @@ export function formatRelative(iso: string) {
 export function formatFileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 ** 3) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
+
+/** A plan limit: null means unlimited and 0 means none. */
+export function formatLimit(limit: number | null, format: (value: number) => string = String) {
+  if (limit === null) return 'Unlimited';
+  if (limit === 0) return 'None';
+  return format(limit);
+}
+
+/** "19.00 USD", or null when the plan has no price for that cycle. */
+export function formatPrice(price: string | null, currency: string) {
+  return price === null ? null : `${price} ${currency}`;
 }
 
 /** 90 -> "1 hour 30 minutes", 2880 -> "2 days". */

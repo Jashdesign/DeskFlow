@@ -129,6 +129,22 @@ describe('invitation acceptance', () => {
     });
   });
 
+  it('says as soon as the page opens that a link can no longer be used', async () => {
+    const checks: unknown[] = [];
+    server.use(
+      http.post(apiUrl('/invitations/check/'), async ({ request }) => {
+        checks.push(await request.json());
+        return HttpResponse.json({ token: ['This invitation has been revoked.'] }, { status: 400 });
+      }),
+    );
+    renderApp('/accept-invitation/invite-token');
+
+    expect(await screen.findByRole('heading', { name: "This invitation can't be used" })).toBeInTheDocument();
+    expect(screen.getByText(/This invitation has been revoked\. Ask your company's admin/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+    expect(checks).toEqual([{ token: 'invite-token' }]);
+  });
+
   it('asks an existing account to sign in instead of creating a second one', async () => {
     server.use(
       http.post(apiUrl('/invitations/accept/'), () =>

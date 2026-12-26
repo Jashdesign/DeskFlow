@@ -30,6 +30,10 @@ urlpatterns = [
     # Automation settings and category assignment rules (Company Admins)
     path('api/v1/', include('apps.automation.urls')),
 
+    # Platform administration (/api/v1/platform/...) and each organisation's
+    # plan and usage (/api/v1/organizations/<slug>/subscription/ and usage/)
+    path('api/v1/', include('apps.platform_admin.urls')),
+
     # API documentation
     path('api/schema/', SpectacularAPIView.as_view(), name='api-schema'),
     path('api/docs/', SpectacularSwaggerView.as_view(url_name='api-schema'), name='api-docs'),

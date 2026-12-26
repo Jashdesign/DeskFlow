@@ -1,11 +1,12 @@
 import { cx } from '@/lib/cx';
 
 const BUTTON_VARIANTS = {
-  primary: 'bg-brand-600 text-white shadow-sm hover:bg-brand-700 disabled:bg-brand-300',
-  secondary: 'border border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-50 disabled:text-slate-400',
+  primary:
+    'bg-brand-600 text-white shadow-sm hover:bg-brand-700 disabled:bg-brand-300 dark:hover:bg-brand-500 dark:disabled:bg-brand-600/50',
+  secondary: 'border border-slate-300 bg-surface text-slate-700 shadow-sm hover:bg-slate-50 disabled:text-slate-400',
   ghost: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:text-slate-300',
-  ghostDanger: 'text-red-600 hover:bg-red-50 hover:text-red-700 disabled:text-red-300',
-  danger: 'bg-red-600 text-white shadow-sm hover:bg-red-700 disabled:bg-red-300',
+  ghostDanger: 'text-red-700 hover:bg-red-50 hover:text-red-800 disabled:text-red-300',
+  danger: 'bg-red-600 text-white shadow-sm hover:bg-red-700 disabled:bg-red-300 dark:hover:bg-red-500 dark:disabled:bg-red-600/50',
   // For use on the brand-coloured panels of the public site.
   inverse: 'border border-white/40 text-white hover:bg-white/10',
 };
@@ -31,7 +32,7 @@ export function buttonStyles(variant: ButtonVariant = 'primary', size: ButtonSiz
 
 export function controlStyles(invalid: boolean, className?: string) {
   return cx(
-    'block w-full rounded-lg border bg-white px-3 text-sm text-slate-900 shadow-sm placeholder:text-slate-400',
+    'block w-full rounded-lg border bg-surface px-3 text-sm text-slate-900 shadow-sm placeholder:text-slate-400',
     'focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none disabled:bg-slate-50 disabled:text-slate-500',
     invalid ? 'border-red-400' : 'border-slate-300',
     className,

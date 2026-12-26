@@ -13,7 +13,7 @@ const STATUS_MESSAGES: Partial<Record<number, string>> = {
   413: 'The upload is too large.',
 };
 // DRF bookkeeping keys that are not about a form field.
-const NOT_FIELDS = new Set(['detail', 'code', 'messages', 'non_field_errors']);
+const NOT_FIELDS = new Set(['detail', 'messages', 'non_field_errors']);
 
 /** Every failed API call is turned into this, so pages never see raw server responses. */
 export class ApiError extends Error {
@@ -85,7 +85,9 @@ export function toApiError(error: unknown): ApiError {
   const nonFieldErrors = messagesOf(Array.isArray(body) ? body : data.non_field_errors);
   const fieldErrors: FieldErrors = {};
   for (const [field, value] of Object.entries(data)) {
-    const messages = NOT_FIELDS.has(field) ? [] : messagesOf(value);
+    // DRF's error code is a single string; a form field named `code` (a plan's) gets a list of messages.
+    const bookkeeping = NOT_FIELDS.has(field) || (field === 'code' && !Array.isArray(value));
+    const messages = bookkeeping ? [] : messagesOf(value);
     if (messages.length) fieldErrors[field] = messages;
   }
   const message =

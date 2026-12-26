@@ -95,7 +95,7 @@ export function NotificationCenter({ scope, ticketHref }: NotificationCenterProp
       )}
       {list.data.count > 0 && (
         <div className="border-t border-slate-100 px-5 py-3">
-          <Pagination page={page} count={list.data.count} onPageChange={setPage} noun="notifications" />
+          <Pagination page={page} count={list.data.count} onPageChange={setPage} noun={['notification', 'notifications']} />
         </div>
       )}
     </Card>

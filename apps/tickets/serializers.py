@@ -333,6 +333,17 @@ class TicketSubmissionSerializer(serializers.Serializer):
         return User.objects.normalize_email(value)
 
 
+class TicketSubmissionCheckSerializer(serializers.Serializer):
+    token = serializers.CharField(write_only=True)
+
+    def validate_token(self, token):
+        try:
+            services.get_open_submission(self.context["request"].organization, token)
+        except services.InvalidSubmissionToken as exc:
+            raise serializers.ValidationError(str(exc)) from None
+        return token
+
+
 class TicketSubmissionConfirmSerializer(serializers.Serializer):
     """
     Confirms a visitor's request for the logged-in user or, without a JWT,

@@ -1,12 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useParams } from 'react-router';
 import { z } from 'zod';
 
-import { toApiError } from '@/api/errors';
-import { type NewEmployeeAccount, acceptInvitation } from '@/api/organizations';
+import { errorStatus, toApiError } from '@/api/errors';
+import { type NewEmployeeAccount, acceptInvitation, checkInvitation } from '@/api/organizations';
 import type { InvitationAcceptance } from '@/api/types';
 import { useAuth } from '@/auth/context';
 import { SignInForm } from '@/auth/SignInForm';
@@ -45,6 +45,14 @@ export default function AcceptInvitationPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [accepted, setAccepted] = useState<{ result: InvitationAcceptance; signedIn: boolean } | null>(null);
 
+  // Tells the visitor straight away when the link can't be used, rather than
+  // after they fill in the form. Accepting checks the link again.
+  const link = useQuery({
+    queryKey: ['invitation-link', token],
+    queryFn: () => checkInvitation(token),
+    staleTime: Infinity,
+  });
+
   const acceptAsCurrentUser = useMutation({
     mutationFn: () => acceptInvitation(token),
     onSuccess: (result) => {
@@ -77,7 +85,20 @@ export default function AcceptInvitationPage() {
     );
   }
 
-  if (auth.status === 'restoring') return <PageLoader />;
+  if (auth.status === 'restoring' || link.isPending) return <PageLoader />;
+
+  if (link.isError && errorStatus(link.error) === 400) {
+    return (
+      <AuthPage
+        title="This invitation can't be used"
+        description={`${link.error.message} Ask your company's admin to send you a new invitation.`}
+      >
+        <SiteLink href={staffHref(site, '/login')} className={buttonStyles('secondary', 'md', 'w-full')}>
+          Already joined? Sign in
+        </SiteLink>
+      </AuthPage>
+    );
+  }
 
   if (auth.status === 'signed-in' && auth.user) {
     const error = acceptAsCurrentUser.isError ? toApiError(acceptAsCurrentUser.error) : null;

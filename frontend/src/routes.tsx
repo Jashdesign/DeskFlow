@@ -3,7 +3,9 @@ import { Navigate, type RouteObject } from 'react-router';
 
 import { StaffTicketLink } from '@/account/StaffTicketLink';
 import { NotFound, RootLayout, RouteError } from '@/components/layout/RootLayout';
+import { PageLoader } from '@/components/ui/Feedback';
 import type { Site } from '@/config/site';
+import { PlatformLayout } from '@/platform/PlatformLayout';
 import { PortalLayout, RequirePortalSignIn } from '@/portal/PortalLayout';
 import { PublicLayout } from '@/public/PublicLayout';
 import { RequireAdmin, StaffLayout } from '@/staff/StaffLayout';
@@ -47,8 +49,29 @@ const staffRoutes: RouteObject[] = [
       { path: 'settings/notifications', lazy: page(() => import('@/staff/NotificationSettingsPage')) },
       {
         Component: RequireAdmin,
-        children: [{ path: 'settings/automation', lazy: page(() => import('@/staff/AutomationPage')) }],
+        children: [
+          { path: 'settings/automation', lazy: page(() => import('@/staff/AutomationPage')) },
+          { path: 'settings/plan-usage', lazy: page(() => import('@/staff/PlanUsagePage')) },
+        ],
       },
+    ],
+  },
+];
+
+const platformRoutes: RouteObject[] = [
+  { path: 'login', lazy: page(() => import('@/platform/PlatformLoginPage')) },
+  {
+    Component: PlatformLayout,
+    children: [
+      { index: true, element: <Navigate to="dashboard" replace /> },
+      { path: 'dashboard', lazy: page(() => import('@/platform/PlatformDashboardPage')) },
+      { path: 'organizations', lazy: page(() => import('@/platform/OrganizationsPage')) },
+      { path: 'organizations/:organizationId', lazy: page(() => import('@/platform/OrganizationDetailPage')) },
+      { path: 'plans', lazy: page(() => import('@/platform/PlansPage')) },
+      { path: 'plans/:planId', lazy: page(() => import('@/platform/PlanDetailPage')) },
+      { path: 'subscriptions', lazy: page(() => import('@/platform/SubscriptionsPage')) },
+      { path: 'subscriptions/:subscriptionId', lazy: page(() => import('@/platform/SubscriptionDetailPage')) },
+      { path: 'audit-logs', lazy: page(() => import('@/platform/AuditLogPage')) },
     ],
   },
 ];
@@ -73,8 +96,9 @@ const portalRoutes: RouteObject[] = [
 
 /**
  * In production each site has its own host and its pages at the root; on a
- * single origin (local development) the staff app lives under /app/ and
- * each portal under /portal/<slug>/.
+ * single origin (local development) the staff app lives under /app/,
+ * platform administration under /platform/ and each portal under
+ * /portal/<slug>/.
  */
 function siteRoutes(site: Site): RouteObject[] {
   switch (site.kind) {
@@ -82,6 +106,8 @@ function siteRoutes(site: Site): RouteObject[] {
       return [...publicRoutes, ...accountRoutes];
     case 'staff':
       return [...staffRoutes, ...accountRoutes];
+    case 'platform':
+      return [...platformRoutes, ...accountRoutes];
     case 'portal':
       return [{ Component: PortalLayout, children: portalRoutes }, ...accountRoutes];
     case 'local':
@@ -89,6 +115,7 @@ function siteRoutes(site: Site): RouteObject[] {
         ...publicRoutes,
         ...accountRoutes,
         { path: 'app', children: staffRoutes },
+        { path: 'platform', children: platformRoutes },
         { path: 'portal/:organizationSlug', Component: PortalLayout, children: portalRoutes },
       ];
   }
@@ -99,6 +126,8 @@ export function buildRoutes(site: Site): RouteObject[] {
     {
       path: '/',
       Component: RootLayout,
+      // Shown while the first page's code loads.
+      HydrateFallback: PageLoader,
       errorElement: <RouteError />,
       children: [...siteRoutes(site), { path: '*', Component: NotFound }],
     },

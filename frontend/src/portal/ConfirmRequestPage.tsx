@@ -1,13 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2 } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useParams } from 'react-router';
 import { z } from 'zod';
 
-import { toApiError } from '@/api/errors';
-import { confirmVisitorRequest } from '@/api/portal';
+import { errorStatus, toApiError } from '@/api/errors';
+import { checkVisitorRequest, confirmVisitorRequest } from '@/api/portal';
 import type { CustomerTicket } from '@/api/types';
 import { useAuth } from '@/auth/context';
 import { SignInForm } from '@/auth/SignInForm';
@@ -59,6 +59,14 @@ export default function ConfirmRequestPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState<{ ticket: CustomerTicket; signedIn: boolean } | null>(null);
 
+  // Tells the visitor straight away when the link can't be used, rather than
+  // after they choose a password. Confirming checks the link again.
+  const link = useQuery({
+    queryKey: ['visitor-request-link', slug, token],
+    queryFn: () => checkVisitorRequest(slug, token),
+    staleTime: Infinity,
+  });
+
   const confirmAsCurrentUser = useMutation({
     mutationFn: () => confirmVisitorRequest(slug, token),
     onSuccess: (ticket) => {
@@ -93,7 +101,22 @@ export default function ConfirmRequestPage() {
     );
   }
 
-  if (auth.status === 'restoring') return <PageLoader />;
+  if (auth.status === 'restoring' || link.isPending) return <PageLoader />;
+
+  if (link.isError && errorStatus(link.error) === 400) {
+    return (
+      <Panel title="This link can't be used" description={link.error.message}>
+        <div className="flex flex-col gap-3">
+          <Link to={path('/tickets/new')} className={buttonStyles('primary', 'md', 'w-full')}>
+            Send a new request
+          </Link>
+          <Link to={path('/login')} className={buttonStyles('secondary', 'md', 'w-full')}>
+            Sign in to see your tickets
+          </Link>
+        </div>
+      </Panel>
+    );
+  }
 
   if (auth.status === 'signed-in' && auth.user) {
     const error = confirmAsCurrentUser.isError ? toApiError(confirmAsCurrentUser.error) : null;

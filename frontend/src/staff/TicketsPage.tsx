@@ -77,7 +77,7 @@ export default function TicketsPage() {
     <>
       <PageHeader title="Tickets" description="All tickets in this workspace, most recently active first." />
 
-      <div className="mb-4 grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-6">
+      <div className="mb-4 grid gap-3 rounded-xl border border-slate-200 bg-surface p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-6">
         <SearchInput
           className="sm:col-span-2"
           label="Search tickets"
@@ -151,7 +151,7 @@ export default function TicketsPage() {
       ) : tickets.isError ? (
         <QueryError error={tickets.error} onRetry={() => void tickets.refetch()} />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-surface shadow-sm">
           {tickets.data.results.length === 0 ? (
             <EmptyState
               icon={SearchX}
@@ -190,7 +190,7 @@ export default function TicketsPage() {
                     <tr key={ticket.number} className="hover:bg-slate-50">
                       <td className="max-w-md px-4 py-3">
                         <Link to={path(`/tickets/${ticket.number}`)} className="font-medium text-slate-900 hover:text-brand-700">
-                          <span className="text-slate-400">#{ticket.number}</span> {ticket.subject}
+                          <span className="text-slate-500">#{ticket.number}</span> {ticket.subject}
                         </Link>
                         <p className="truncate text-xs text-slate-500">
                           {fullName(ticket.customer)} · {ticket.customer.email}
@@ -204,7 +204,7 @@ export default function TicketsPage() {
                       </td>
                       <td className="hidden px-4 py-3 text-slate-600 lg:table-cell">{ticket.category?.name ?? '—'}</td>
                       <td className="hidden px-4 py-3 text-slate-600 md:table-cell">
-                        {ticket.assigned_to ? fullName(ticket.assigned_to) : <span className="text-slate-400">Unassigned</span>}
+                        {ticket.assigned_to ? fullName(ticket.assigned_to) : <span className="text-slate-500">Unassigned</span>}
                       </td>
                       <td className="hidden px-4 py-3 whitespace-nowrap text-slate-500 sm:table-cell">
                         {formatRelative(ticket.updated_at)}
@@ -220,7 +220,7 @@ export default function TicketsPage() {
               <Pagination
                 page={filters.page ?? 1}
                 count={tickets.data.count}
-                noun={tickets.data.count === 1 ? 'ticket' : 'tickets'}
+                noun={['ticket', 'tickets']}
                 onPageChange={(page) => update({ page: String(page) })}
               />
             </div>

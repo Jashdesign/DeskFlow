@@ -7,15 +7,16 @@ interface PaginationProps {
   page: number;
   count: number;
   onPageChange: (page: number) => void;
-  noun?: string;
+  /** What is counted: the word for one, then for several. */
+  noun?: [singular: string, plural: string];
 }
 
-export function Pagination({ page, count, onPageChange, noun = 'results' }: PaginationProps) {
+export function Pagination({ page, count, onPageChange, noun = ['result', 'results'] }: PaginationProps) {
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
   return (
     <nav aria-label="Pagination" className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
       <p>
-        {count} {noun}
+        {count} {count === 1 ? noun[0] : noun[1]}
         {pages > 1 && ` · Page ${page} of ${pages}`}
       </p>
       {pages > 1 && (

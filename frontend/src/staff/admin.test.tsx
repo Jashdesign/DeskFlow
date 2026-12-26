@@ -1,8 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import { HttpResponse, http } from 'msw';
+import { HttpResponse, delay, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { Category, Employee, Invitation } from '@/api/types';
+import type { AssignmentRule, Category, Employee, Invitation, TenantSubscription, Usage } from '@/api/types';
 import { admin, agent, automationSettings, paginated } from '@/test/fixtures';
 import { joinOrganization, renderApp, signInAs } from '@/test/render';
 import { apiUrl, server } from '@/test/server';
@@ -15,6 +15,41 @@ const employees: Employee[] = [
   { ...agent, role: 'AGENT', is_active: true, created_at: '2026-01-06T09:00:00Z', updated_at: '2026-01-06T09:00:00Z' },
 ];
 const hardware: Category = { id: 3, name: 'Hardware', is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' };
+const endedStarter: TenantSubscription = {
+  plan: {
+    name: 'Starter',
+    code: 'starter',
+    description: '',
+    monthly_price: null,
+    annual_price: null,
+    currency: '',
+    max_staff_members: 5,
+    max_monthly_tickets: 500,
+    max_storage_bytes: 1024 ** 3,
+    attachments_enabled: true,
+    automation_enabled: false,
+    sla_enabled: true,
+  },
+  status: 'EXPIRED',
+  billing_cycle: 'MONTHLY',
+  starts_at: '2026-10-01T00:00:00Z',
+  current_period_start: '2026-11-01T00:00:00Z',
+  current_period_end: '2026-12-01T00:00:00Z',
+  trial_ends_at: null,
+  grace_period_ends_at: null,
+  cancel_at_period_end: false,
+  ended_at: '2026-12-10T00:00:00Z',
+  allows_changes: false,
+};
+const fullStaffUsage: Usage = {
+  has_subscription: true,
+  allows_changes: false,
+  month_start: '2026-12-01T00:00:00Z',
+  staff_members: { used: 5, limit: 5, pending_invitations: 0 },
+  monthly_tickets: { used: 120, limit: 500 },
+  storage_bytes: { used: 50 * 1024 * 1024, limit: 1024 ** 3 },
+  features: { attachments: true, automation: false, sla: true },
+};
 
 beforeEach(() => {
   signInAs();
@@ -47,6 +82,12 @@ describe('Support Agents', () => {
   it('are sent away from the automation settings', async () => {
     const { router } = renderApp('/app/settings/automation');
     await waitFor(() => expect(router.state.location.pathname).toBe('/app/dashboard'));
+  });
+
+  it("don't see the plan and usage page", async () => {
+    const { router } = renderApp('/app/settings/plan-usage');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/dashboard'));
+    expect(screen.queryByRole('link', { name: 'Plan & usage' })).not.toBeInTheDocument();
   });
 });
 
@@ -162,5 +203,101 @@ describe('Company Admins', () => {
 
     expect(await screen.findByText('Automation settings saved.')).toBeInTheDocument();
     expect(patches[0]).toMatchObject({ first_response_sla_minutes: 60, resolution_sla_minutes: 2880, auto_close_enabled: true });
+  });
+
+  it('edit an assignment rule starting from its current values, even while the lists are still loading', async () => {
+    const rule: AssignmentRule = {
+      id: 5,
+      category: { id: 3, name: 'Hardware' },
+      assignee: agent,
+      is_active: true,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    };
+    const patches: unknown[] = [];
+    server.use(
+      http.get(apiUrl('/organizations/acme/automation/settings/'), () => HttpResponse.json(automationSettings)),
+      http.get(apiUrl('/organizations/acme/automation/assignment-rules/'), () => HttpResponse.json(paginated([rule]))),
+      http.get(apiUrl('/organizations/acme/categories/'), async () => {
+        await delay(100);
+        return HttpResponse.json(paginated([hardware]));
+      }),
+      http.get(apiUrl('/organizations/acme/members/'), async () => {
+        await delay(100);
+        return HttpResponse.json(paginated(employees));
+      }),
+      http.patch(apiUrl('/organizations/acme/automation/assignment-rules/5/'), async ({ request }) => {
+        patches.push(await request.json());
+        return HttpResponse.json({ ...rule, assignee: admin });
+      }),
+    );
+    const { user } = renderApp('/app/settings/automation');
+
+    await user.click(await screen.findByRole('button', { name: 'Edit the rule for Hardware' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Edit assignment rule' });
+    expect(await within(dialog).findByLabelText('Category')).toHaveValue('3');
+    expect(within(dialog).getByLabelText('Assign new tickets to')).toHaveValue('11');
+    await user.selectOptions(within(dialog).getByLabelText('Assign new tickets to'), '10');
+    await user.click(within(dialog).getByRole('button', { name: 'Save rule' }));
+
+    expect(await screen.findByText('Assignment rule updated.')).toBeInTheDocument();
+    expect(patches).toEqual([{ assignee: 10 }]);
+  });
+
+  it("see their plan, usage against its limits and that an ended subscription makes the workspace read-only", async () => {
+    server.use(
+      http.get(apiUrl('/organizations/acme/subscription/'), () => HttpResponse.json(endedStarter)),
+      http.get(apiUrl('/organizations/acme/usage/'), () => HttpResponse.json(fullStaffUsage)),
+    );
+    const { user } = renderApp('/app/dashboard');
+
+    await user.click(await screen.findByRole('link', { name: 'Plan & usage' }));
+    expect(await screen.findByText('This workspace is read-only')).toBeInTheDocument();
+    expect(screen.queryByText('A plan limit has been reached')).not.toBeInTheDocument();
+    expect(screen.getByText('5 of 5')).toBeInTheDocument();
+    expect(screen.getByText('Limit reached')).toBeInTheDocument();
+    expect(screen.getByText('120 of 500')).toBeInTheDocument();
+    expect(screen.getByText('50.0 MB of 1.0 GB')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Starter' })).toBeInTheDocument();
+    expect(screen.getByText(/Automation: assignment rules/)).toHaveTextContent('not included');
+  });
+
+  it('are told when the workspace has reached a plan limit', async () => {
+    server.use(
+      http.get(apiUrl('/organizations/acme/subscription/'), () =>
+        HttpResponse.json({ ...endedStarter, status: 'ACTIVE', ended_at: null, allows_changes: true }),
+      ),
+      http.get(apiUrl('/organizations/acme/usage/'), () => HttpResponse.json({ ...fullStaffUsage, allows_changes: true })),
+    );
+    renderApp('/app/settings/plan-usage');
+
+    expect(await screen.findByText('A plan limit has been reached')).toBeInTheDocument();
+    expect(screen.getByText(/refuses new staff invitations, tickets or files beyond a limit/)).toBeInTheDocument();
+    expect(screen.queryByText('This workspace is read-only')).not.toBeInTheDocument();
+  });
+
+  it('see that no limits apply while no plan is assigned', async () => {
+    server.use(
+      http.get(apiUrl('/organizations/acme/subscription/'), () =>
+        HttpResponse.json({ detail: 'No plan has been assigned to this organization, so no plan limits apply.' }, { status: 404 }),
+      ),
+      http.get(apiUrl('/organizations/acme/usage/'), () =>
+        HttpResponse.json({
+          has_subscription: false,
+          allows_changes: true,
+          month_start: '2026-12-01T00:00:00Z',
+          staff_members: { used: 2, limit: null, pending_invitations: 0 },
+          monthly_tickets: { used: 7, limit: null },
+          storage_bytes: { used: 0, limit: null },
+          features: { attachments: true, automation: true, sla: true },
+        } satisfies Usage),
+      ),
+    );
+    renderApp('/app/settings/plan-usage');
+
+    expect(await screen.findByText('No plan has been assigned to this workspace, so no plan limits apply.')).toBeInTheDocument();
+    expect(screen.getByText('2 used · unlimited')).toBeInTheDocument();
+    expect(screen.queryByText('This workspace is read-only')).not.toBeInTheDocument();
   });
 });

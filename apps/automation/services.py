@@ -5,7 +5,8 @@ while they hold the ticket's row lock. The scheduled side (SLA breaches,
 reminders, automatic closing) is in processing.py.
 
 All times are calendar time in UTC: there are no business hours, weekends or
-holidays in V1.
+holidays in V1. Features the organisation's plan doesn't include stay off,
+whatever its settings say.
 """
 
 from datetime import timedelta
@@ -13,6 +14,7 @@ from datetime import timedelta
 from django.utils import timezone
 
 from apps.organizations.models import EMPLOYEE_ROLES
+from apps.platform_admin import access
 from apps.tickets.models import TicketStatus
 
 from .models import CategoryAssignmentRule, OrganizationAutomationSettings, TicketSLA
@@ -34,7 +36,7 @@ def auto_assignee(ticket, automation_settings):
     """
     if not (automation_settings.is_enabled and automation_settings.category_auto_assignment_enabled):
         return None
-    if ticket.category_id is None:
+    if ticket.category_id is None or not access.plan_includes(ticket.organization_id, "automation"):
         return None
     rule = (
         CategoryAssignmentRule.objects.filter(
@@ -55,7 +57,11 @@ def auto_assignee(ticket, automation_settings):
 def start_tracking(ticket, automation_settings):
     """Create a new ticket's TicketSLA, with deadlines counted from its creation."""
     sla = TicketSLA(ticket=ticket)
-    if automation_settings.is_enabled and automation_settings.sla_enabled:
+    if (
+        automation_settings.is_enabled
+        and automation_settings.sla_enabled
+        and access.plan_includes(ticket.organization_id, "sla")
+    ):
         created_at = ticket.created_at
         sla.first_response_due_at = created_at + timedelta(minutes=automation_settings.first_response_sla_minutes)
         sla.resolution_due_at = created_at + timedelta(minutes=automation_settings.resolution_sla_minutes)
@@ -74,7 +80,7 @@ def record_status_change(ticket, *, automatic=False):
     """
     sla = _locked_sla(ticket)
     automation_settings = settings_for(ticket.organization)
-    enabled = automation_settings.is_enabled
+    enabled = automation_settings.is_enabled and access.plan_includes(ticket.organization_id, "automation")
     now = timezone.now()
     status = ticket.status
 

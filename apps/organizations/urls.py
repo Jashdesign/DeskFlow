@@ -9,6 +9,7 @@ from .views import (
     EmailVerificationView,
     EmployeeViewSet,
     InvitationAcceptView,
+    InvitationCheckView,
     InvitationViewSet,
     PublicOrganizationView,
 )
@@ -36,6 +37,7 @@ urlpatterns = [
     ),
     path("organizations/<slug:organization_slug>/", include(tenant_router.urls)),
     path("invitations/accept/", InvitationAcceptView.as_view(), name="invitation-accept"),
+    path("invitations/check/", InvitationCheckView.as_view(), name="invitation-check"),
     path(
         "public/<slug:organization_slug>/organization/",
         PublicOrganizationView.as_view(),

@@ -12,7 +12,7 @@ export function StaffAccountNotice() {
   const { slug, organization } = usePortal();
   return (
     <Alert tone="info" title={`You're signed in as a staff member of ${organization.name}`}>
-      <p>Staff work on tickets in the DeskFlow staff app. This portal is for {organization.name}'s customers.</p>
+      <p>Staff work on tickets in the DeskFlow staff app. This portal is for customers of {organization.name}.</p>
       <SiteLink
         href={staffHref(site, `/login?workspace=${encodeURIComponent(slug)}`)}
         className={buttonStyles('secondary', 'sm', 'mt-3')}

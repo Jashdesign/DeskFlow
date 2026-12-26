@@ -2,26 +2,28 @@
  * Which part of DeskFlow this page belongs to.
  *
  * In production every part has its own host under VITE_ROOT_DOMAIN:
- * deskflow.com (public website), app.deskflow.com (staff app) and
+ * deskflow.com (public website), app.deskflow.com (staff app),
+ * admin.deskflow.com (platform administration) and
  * <organization-slug>.deskflow.com (that organization's customer portal).
  * Without a root domain, or on any other host, everything runs on one
- * origin with path prefixes: / (website), /app/ and /portal/<slug>/.
+ * origin with path prefixes: / (website), /app/, /platform/ and /portal/<slug>/.
  *
  * A slug only says which portal to show. Access is always decided by the API.
  */
 export type Site =
   | { kind: 'local' }
-  | { kind: 'public' | 'staff'; rootDomain: string }
+  | { kind: 'public' | 'staff' | 'platform'; rootDomain: string }
   | { kind: 'portal'; rootDomain: string; slug: string };
 
 export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const RESERVED_LABELS = new Set(['www', 'app', 'api']);
+const RESERVED_LABELS = new Set(['www', 'app', 'api', 'admin']);
 
 export function resolveSite(hostname: string, rootDomain: string): Site {
   const host = hostname.toLowerCase();
   if (!rootDomain) return { kind: 'local' };
   if (host === rootDomain || host === `www.${rootDomain}`) return { kind: 'public', rootDomain };
   if (host === `app.${rootDomain}`) return { kind: 'staff', rootDomain };
+  if (host === `admin.${rootDomain}`) return { kind: 'platform', rootDomain };
   if (host.endsWith(`.${rootDomain}`)) {
     const label = host.slice(0, -(rootDomain.length + 1));
     if (SLUG_PATTERN.test(label) && !RESERVED_LABELS.has(label)) {
@@ -42,6 +44,13 @@ export function staffHref(site: Site, path: string): string {
   if (site.kind === 'local') return `/app${path}`;
   if (site.kind === 'staff') return path;
   return originFor(site.rootDomain, 'app') + path;
+}
+
+/** A platform-administration path on this site, or a full URL on another host. */
+export function platformHref(site: Site, path: string): string {
+  if (site.kind === 'local') return `/platform${path}`;
+  if (site.kind === 'platform') return path;
+  return originFor(site.rootDomain, 'admin') + path;
 }
 
 export function portalHref(site: Site, slug: string, path: string): string {

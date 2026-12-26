@@ -14,13 +14,13 @@ import {
   updateAutomationSettings,
 } from '@/api/automation';
 import { toApiError } from '@/api/errors';
-import type { AssignmentRule, AutomationSettings } from '@/api/types';
+import type { AssignmentRule, AutomationSettings, Category, Employee } from '@/api/types';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog';
-import { EmptyState, PageLoader, QueryError } from '@/components/ui/Feedback';
+import { EmptyState, PageLoader, QueryError, Spinner } from '@/components/ui/Feedback';
 import { SelectField, TextField } from '@/components/ui/Field';
 import { Pagination } from '@/components/ui/Pagination';
 import { Switch } from '@/components/ui/Switch';
@@ -88,14 +88,14 @@ export default function AutomationPage() {
         title="Automation"
         description="Assign new tickets, track response targets, remind customers and close resolved tickets automatically."
       />
-      <Alert tone="info" title="How timings work" className="mb-6">
+      <Alert tone="info" title="How timings work" className="mb-6 max-w-4xl">
         <ul className="list-disc space-y-1 pl-5">
           <li>All timings run on calendar time, around the clock. Business hours, weekends and holidays are not taken into account.</li>
           <li>SLA deadlines are fixed when a ticket is created, so changes here apply to new tickets only.</li>
           <li>The first-response target is met by the first public reply from your team; internal notes don't count.</li>
         </ul>
       </Alert>
-      <div className="space-y-6">
+      <div className="max-w-4xl space-y-6">
         {settings.isPending ? (
           <PageLoader />
         ) : settings.isError ? (
@@ -373,7 +373,7 @@ function AssignmentRules() {
             ))}
           </ul>
           <div className="border-t border-slate-100 px-5 py-3">
-            <Pagination page={page} count={rules.data.count} noun="rules" onPageChange={setPage} />
+            <Pagination page={page} count={rules.data.count} noun={['rule', 'rules']} onPageChange={setPage} />
           </div>
         </>
       )}
@@ -411,11 +411,41 @@ const ruleSchema = z.object({
   is_active: z.boolean(),
 });
 
-function RuleDialog({ rule, onClose, onSaved }: { rule: AssignmentRule | null; onClose: () => void; onSaved: () => void }) {
+interface RuleDialogProps {
+  rule: AssignmentRule | null;
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+function RuleDialog({ rule, onClose, onSaved }: RuleDialogProps) {
   const { slug } = useStaff();
-  const toast = useToast();
   const categories = useAllCategories(slug);
   const assignees = useAssignees(slug);
+
+  // The form opens once both lists are here: a dropdown can only show the
+  // rule's current category and employee when their options exist.
+  return (
+    <Dialog open onClose={onClose} title={rule ? 'Edit assignment rule' : 'New assignment rule'}>
+      {categories.isError || assignees.isError ? (
+        <Alert tone="error">The categories or employees couldn't be loaded. Close this dialog and try again.</Alert>
+      ) : categories.data && assignees.data ? (
+        <RuleForm rule={rule} categories={categories.data} assignees={assignees.data} onClose={onClose} onSaved={onSaved} />
+      ) : (
+        <Spinner className="py-4" />
+      )}
+    </Dialog>
+  );
+}
+
+function RuleForm({
+  rule,
+  categories,
+  assignees,
+  onClose,
+  onSaved,
+}: RuleDialogProps & { categories: Category[]; assignees: Employee[] }) {
+  const { slug } = useStaff();
+  const toast = useToast();
   const [formError, setFormError] = useState<string | null>(null);
   const {
     control,
@@ -434,9 +464,8 @@ function RuleDialog({ rule, onClose, onSaved }: { rule: AssignmentRule | null; o
 
   // Only active categories and employees can be chosen; a rule's current
   // values stay listed so editing one field doesn't silently change another.
-  const categoryOptions = (categories.data ?? []).filter((category) => category.is_active || category.id === rule?.category.id);
-  const assigneeOptions = assignees.data ?? [];
-  const keepAssignee = rule && !assigneeOptions.some((member) => member.id === rule.assignee.id);
+  const categoryOptions = categories.filter((category) => category.is_active || category.id === rule?.category.id);
+  const keepAssignee = rule && !assignees.some((member) => member.id === rule.assignee.id);
 
   async function submit(values: z.infer<typeof ruleSchema>) {
     setFormError(null);
@@ -462,63 +491,48 @@ function RuleDialog({ rule, onClose, onSaved }: { rule: AssignmentRule | null; o
   }
 
   return (
-    <Dialog open onClose={onClose} title={rule ? 'Edit assignment rule' : 'New assignment rule'}>
-      <form onSubmit={handleSubmit(submit)} noValidate className="space-y-4">
-        {formError && <Alert tone="error">{formError}</Alert>}
-        <SelectField
-          label="Category"
-          disabled={categories.isPending}
-          error={errors.category?.message}
-          {...register('category')}
-        >
-          <option value="">Choose a category</option>
-          {categoryOptions.map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name}
-              {category.is_active ? '' : ' (inactive)'}
-            </option>
-          ))}
-        </SelectField>
-        <SelectField
-          label="Assign new tickets to"
-          disabled={assignees.isPending}
-          error={errors.assignee?.message}
-          {...register('assignee')}
-        >
-          <option value="">Choose an employee</option>
-          {keepAssignee && rule && (
-            <option value={rule.assignee.id}>{fullName(rule.assignee)} (no longer active)</option>
-          )}
-          {assigneeOptions.map((member) => (
-            <option key={member.id} value={member.id}>
-              {fullName(member)} · {member.email}
-            </option>
-          ))}
-        </SelectField>
-        <Controller
-          control={control}
-          name="is_active"
-          render={({ field }) => (
-            <Switch
-              label="Active"
-              description="Paused rules are kept but don't assign tickets."
-              checked={field.value}
-              onChange={field.onChange}
-            />
-          )}
-        />
-        {(categories.isError || assignees.isError) && (
-          <Alert tone="error">The categories or employees couldn't be loaded. Close this dialog and try again.</Alert>
+    <form onSubmit={handleSubmit(submit)} noValidate className="space-y-4">
+      {formError && <Alert tone="error">{formError}</Alert>}
+      <SelectField label="Category" error={errors.category?.message} {...register('category')}>
+        <option value="">Choose a category</option>
+        {categoryOptions.map((category) => (
+          <option key={category.id} value={category.id}>
+            {category.name}
+            {category.is_active ? '' : ' (inactive)'}
+          </option>
+        ))}
+      </SelectField>
+      <SelectField label="Assign new tickets to" error={errors.assignee?.message} {...register('assignee')}>
+        <option value="">Choose an employee</option>
+        {keepAssignee && rule && (
+          <option value={rule.assignee.id}>{fullName(rule.assignee)} (no longer active)</option>
         )}
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" loading={isSubmitting}>
-            {rule ? 'Save rule' : 'Add rule'}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+        {assignees.map((member) => (
+          <option key={member.id} value={member.id}>
+            {fullName(member)} · {member.email}
+          </option>
+        ))}
+      </SelectField>
+      <Controller
+        control={control}
+        name="is_active"
+        render={({ field }) => (
+          <Switch
+            label="Active"
+            description="Paused rules are kept but don't assign tickets."
+            checked={field.value}
+            onChange={field.onChange}
+          />
+        )}
+      />
+      <div className="flex justify-end gap-2 pt-2">
+        <Button variant="secondary" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="submit" loading={isSubmitting}>
+          {rule ? 'Save rule' : 'Add rule'}
+        </Button>
+      </div>
+    </form>
   );
 }

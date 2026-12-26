@@ -8,6 +8,7 @@ from .views import (
     CustomerTicketViewSet,
     PublicCategoryListView,
     StaffTicketViewSet,
+    TicketSubmissionCheckView,
     TicketSubmissionConfirmView,
     TicketSubmissionView,
 )
@@ -37,6 +38,11 @@ urlpatterns = [
         "public/<slug:organization_slug>/ticket-submissions/confirm/",
         TicketSubmissionConfirmView.as_view(),
         name="ticket-submission-confirm",
+    ),
+    path(
+        "public/<slug:organization_slug>/ticket-submissions/check/",
+        TicketSubmissionCheckView.as_view(),
+        name="ticket-submission-check",
     ),
     path("public/<slug:organization_slug>/", include(customer_router.urls)),
 ]

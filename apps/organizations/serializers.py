@@ -209,6 +209,17 @@ class InvitationFilterSerializer(serializers.Serializer):
     )
 
 
+class InvitationCheckSerializer(serializers.Serializer):
+    token = serializers.CharField(write_only=True)
+
+    def validate_token(self, token):
+        try:
+            services.get_open_invitation(token)
+        except services.InvalidInvitationToken as exc:
+            raise serializers.ValidationError(str(exc)) from None
+        return token
+
+
 class InvitationAcceptSerializer(serializers.Serializer):
     """
     Accepts an invitation for the logged-in user, or, without a JWT, for a

@@ -64,6 +64,12 @@ export async function submitVisitorRequest(slug: string, body: VisitorRequest) {
  * Without a password the signed-in account confirms. With one a new account
  * is created, and no token is sent.
  */
+/** Resolves to true while the request can still be confirmed; otherwise fails with the reason (400). */
+export async function checkVisitorRequest(slug: string, token: string) {
+  await api.post(`${portalPath(slug)}/ticket-submissions/check/`, { token }, { anonymous: true });
+  return true;
+}
+
 export async function confirmVisitorRequest(
   slug: string,
   token: string,

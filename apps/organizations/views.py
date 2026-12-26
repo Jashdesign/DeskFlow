@@ -29,6 +29,7 @@ from .serializers import (
     EmployeeRoleSerializer,
     EmployeeSerializer,
     InvitationAcceptSerializer,
+    InvitationCheckSerializer,
     InvitationFilterSerializer,
     InvitationSerializer,
     OrganizationSummarySerializer,
@@ -79,6 +80,31 @@ ADMIN_ERRORS = {
     404: NOT_FOUND_404,
     429: TOO_MANY_REQUESTS_429,
 }
+
+# Adding staff (inviting, accepting, reactivating) is refused once the plan's
+# staff limit is reached or the subscription has ended.
+STAFF_LIMIT_403 = OpenApiResponse(
+    response=DetailSerializer,
+    description=(
+        "Not a Company Admin of this organization, or its plan allows no more staff, "
+        "or its DeskFlow subscription has ended."
+    ),
+    examples=[
+        *FORBIDDEN_403.examples,
+        OpenApiExample(
+            "Staff limit",
+            value={
+                "detail": "Your plan allows 5 active staff members, counting pending invitations. "
+                "Deactivate an employee or revoke an invitation first."
+            },
+        ),
+    ],
+)
+READ_ONLY_403 = "\n\nRefused with 403 while the organization's DeskFlow subscription has ended (read-only)."
+STAFF_LIMIT_NOTE = (
+    "\n\nRefused with 403 when the organization's plan allows no more staff (active "
+    "employees and pending invitations count) or its subscription has ended."
+)
 
 STAFF_ERRORS = {
     **ADMIN_ERRORS,
@@ -372,16 +398,15 @@ class EmployeeViewSet(OrganizationScopedMixin, ListModelMixin, RetrieveModelMixi
         summary="Reactivate an employee",
         description=(
             "Restore a deactivated employee's access to this organization, with "
-            "their previous role." + ADMIN_ONLY
+            "their previous role. Refused with 403 when the organization's plan "
+            "allows no more active staff or its subscription has ended." + ADMIN_ONLY
         ),
         request=None,
-        responses={200: EmployeeSerializer, **ADMIN_ERRORS},
+        responses={200: EmployeeSerializer, **ADMIN_ERRORS, 403: STAFF_LIMIT_403},
     )
     @action(detail=True, methods=["post"])
     def reactivate(self, request, *args, **kwargs):
-        membership = self.get_object()
-        membership.is_active = True
-        membership.save(update_fields=["is_active", "updated_at"])
+        membership = services.reactivate_membership(self.get_object())
         return Response(self.get_serializer(membership).data)
 
 
@@ -420,7 +445,7 @@ INVITATION_STATE_400 = OpenApiResponse(
             "(for example in another organization); the membership is created only "
             "when the invitation is accepted. The response never contains the "
             "invitation token.\n\nLimited to 10 invitations (including resends) per "
-            "hour per admin." + ADMIN_ONLY
+            "hour per admin." + STAFF_LIMIT_NOTE + ADMIN_ONLY
         ),
         responses={
             201: InvitationSerializer,
@@ -434,6 +459,7 @@ INVITATION_STATE_400 = OpenApiResponse(
                 ],
             ),
             **ADMIN_ERRORS,
+            403: STAFF_LIMIT_403,
         },
     ),
 )
@@ -471,10 +497,10 @@ class InvitationViewSet(OrganizationScopedMixin, ListModelMixin, CreateModelMixi
         description=(
             "Email a new link for a pending or expired invitation. The previous "
             "link stops working and the 72-hour expiry starts again. Counts towards "
-            "the invitation rate limit." + ADMIN_ONLY
+            "the invitation rate limit." + STAFF_LIMIT_NOTE + ADMIN_ONLY
         ),
         request=None,
-        responses={200: InvitationSerializer, 400: INVITATION_STATE_400, **ADMIN_ERRORS},
+        responses={200: InvitationSerializer, 400: INVITATION_STATE_400, **ADMIN_ERRORS, 403: STAFF_LIMIT_403},
     )
     @action(detail=True, methods=["post"])
     def resend(self, request, *args, **kwargs):
@@ -505,6 +531,37 @@ class InvitationViewSet(OrganizationScopedMixin, ListModelMixin, CreateModelMixi
 @extend_schema_view(
     post=extend_schema(
         tags=[INVITATIONS_TAG],
+        summary="Check an invitation link",
+        description=(
+            "Whether the `token` from an invitation email can still be accepted, so the page can say so "
+            "before asking for account details. Nothing is changed. No JWT is needed. Limited to 30 "
+            "checks per hour per IP address."
+        ),
+        responses={
+            204: OpenApiResponse(description="The invitation can still be accepted."),
+            400: OpenApiResponse(
+                description="Invalid, expired, revoked or used token.",
+                examples=[OpenApiExample("Expired", value={"token": ["This invitation has expired."]})],
+            ),
+            429: TOO_MANY_REQUESTS_429,
+        },
+    ),
+)
+@method_decorator(sensitive_post_parameters("token"), name="dispatch")
+class InvitationCheckView(GenericAPIView):
+    serializer_class = InvitationCheckSerializer
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "link_check"
+
+    def post(self, request, *args, **kwargs):
+        self.get_serializer(data=request.data).is_valid(raise_exception=True)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema_view(
+    post=extend_schema(
+        tags=[INVITATIONS_TAG],
         summary="Accept an invitation",
         description=(
             "Accept an employee invitation with the `token` from the invitation email.\n\n"
@@ -516,7 +573,8 @@ class InvitationViewSet(OrganizationScopedMixin, ListModelMixin, CreateModelMixi
             "the invited email address. Log in afterwards at `/api/v1/auth/login/`.\n\n"
             "Tokens expire after 72 hours and work only once. If the invited email "
             "already has an account, it must log in to accept; inactive or unverified "
-            "accounts are never activated here."
+            "accounts are never activated here.\n\nRefused with 403 when the "
+            "organization's plan allows no more active staff or its subscription has ended."
         ),
         responses={
             201: OpenApiResponse(
@@ -555,11 +613,21 @@ class InvitationViewSet(OrganizationScopedMixin, ListModelMixin, CreateModelMixi
             401: NOT_AUTHENTICATED_401,
             403: OpenApiResponse(
                 response=DetailSerializer,
-                description="The logged-in account's email isn't the invited one.",
+                description=(
+                    "The logged-in account's email isn't the invited one, or the organization's "
+                    "plan allows no more staff, or its subscription has ended."
+                ),
                 examples=[
                     OpenApiExample(
                         "Different account",
                         value={"detail": "This invitation was sent to a different email address."},
+                    ),
+                    OpenApiExample(
+                        "Staff limit",
+                        value={
+                            "detail": "This organization's plan allows 5 active staff members, "
+                            "and all of them are in use."
+                        },
                     ),
                 ],
             ),

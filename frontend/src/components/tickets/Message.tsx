@@ -21,7 +21,7 @@ export function Message({ author, createdAt, body, internal = false, badge, chil
     <article
       className={cx(
         'rounded-xl border p-4 shadow-sm',
-        internal ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-white',
+        internal ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-surface',
       )}
     >
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1">

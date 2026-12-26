@@ -210,7 +210,7 @@ class StaffTicketUpdateTests(StaffTicketTestCase):
             (TicketEvent.STATUS_CHANGED, "OPEN", "IN_PROGRESS", agent),
             (TicketEvent.PRIORITY_CHANGED, "MEDIUM", "URGENT", agent),
             (TicketEvent.CATEGORY_CHANGED, "", "Billing", agent),
-            (TicketEvent.ASSIGNEE_CHANGED, "", "agent@abc.com", agent),
+            (TicketEvent.ASSIGNEE_CHANGED, "", "Bob Agent", agent),
         ]
         self.assertEqual(self.history(), expected)
 
@@ -231,9 +231,9 @@ class StaffTicketUpdateTests(StaffTicketTestCase):
         self.assertEqual(
             self.history()[2:],
             [
-                (TicketEvent.ASSIGNEE_CHANGED, "agent@abc.com", "admin@abc.com", self.abc_admin.pk),
+                (TicketEvent.ASSIGNEE_CHANGED, "Bob Agent", "Alice Admin", self.abc_admin.pk),
                 (TicketEvent.CATEGORY_CHANGED, "Billing", "", self.abc_admin.pk),
-                (TicketEvent.ASSIGNEE_CHANGED, "admin@abc.com", "", self.abc_admin.pk),
+                (TicketEvent.ASSIGNEE_CHANGED, "Alice Admin", "", self.abc_admin.pk),
             ],
         )
 
@@ -312,6 +312,7 @@ class TicketHistoryEndpointTests(StaffTicketTestCase):
         ).json()["number"]
         ticket = Ticket.objects.get(organization=self.abc, number=number)
         self.authenticate(self.abc_admin.user)
+        # Without a name, history records the employee's email address.
         temp_agent = self.add_member(self.abc, "temp@abc.com", MembershipRole.AGENT)
         self.patch(ticket, {"assigned_to": temp_agent.pk, "category": self.billing.pk})
         # Related rows change afterwards: the history text doesn't.

@@ -101,8 +101,13 @@ class LoginView(TokenObtainPairView):
         summary="Refresh tokens",
         description=(
             "Exchange a refresh token for a new access token **and** a new refresh "
-            "token (rotation). The submitted refresh token is blacklisted and "
-            "cannot be used again."
+            "token (rotation). The submitted refresh token is blacklisted.\n\n"
+            "For 30 seconds after a rotation, the old token is accepted again while "
+            "the token that replaced it has not been used, and it gets that same "
+            "replacement with a new access token: a page reloaded while its refresh "
+            "was in flight never stored the replacement, and two tabs of one session "
+            "can refresh at the same moment. Using the replacement, logging out or "
+            "resetting the password ends this grace period."
         ),
         responses={
             200: OpenApiResponse(

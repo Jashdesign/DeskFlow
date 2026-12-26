@@ -3,7 +3,7 @@ import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { Employee } from '@/api/types';
-import { admin, agent, customer, paginated, staffTicket } from '@/test/fixtures';
+import { admin, agent, customer, membership, paginated, staffTicket } from '@/test/fixtures';
 import { joinOrganization, renderApp, signInAs } from '@/test/render';
 import { apiUrl, server } from '@/test/server';
 
@@ -64,6 +64,54 @@ describe('staff dashboard', () => {
     expect(card(/^In progress and assigned to you/)).toHaveTextContent('1');
     expect(card(/^Open and unassigned/)).toHaveAttribute('href', '/app/tickets?status=OPEN&assignee=unassigned');
     expect(await screen.findByRole('link', { name: /Printer offline/ })).toHaveAttribute('href', '/app/tickets/7');
+  });
+});
+
+describe("an agent's dashboard", () => {
+  it('lists their open and in-progress tickets in Your queue, most recently updated first', async () => {
+    joinOrganization('AGENT');
+    server.use(
+      http.get(apiUrl('/organizations/acme/tickets/'), ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        if (params.get('assigned_to') !== '10') return HttpResponse.json(paginated([]));
+        const ticket =
+          params.get('status') === 'OPEN'
+            ? staffTicket({ number: 8, subject: 'Refund not received', updated_at: '2026-12-03T10:00:00Z' })
+            : staffTicket({ number: 9, subject: 'Laptop will not charge', status: 'IN_PROGRESS', updated_at: '2026-12-04T10:00:00Z' });
+        return HttpResponse.json(paginated([ticket]));
+      }),
+    );
+    renderApp('/app/dashboard');
+
+    const queue = (await screen.findByRole('heading', { name: 'Your queue' })).closest('section') ?? document.body;
+    await waitFor(() => expect(within(queue).getAllByRole('link', { name: /^#\d/ })).toHaveLength(2));
+    expect(within(queue).getAllByRole('link', { name: /^#\d/ }).map((link) => link.getAttribute('href'))).toEqual([
+      '/app/tickets/9',
+      '/app/tickets/8',
+    ]);
+    expect(within(queue).getByRole('link', { name: /All yours/ })).toHaveAttribute('href', '/app/tickets?assignee=me');
+  });
+});
+
+describe('membership changes', () => {
+  it('leave the workspace as soon as a request shows the employee was deactivated', async () => {
+    const NOT_A_MEMBER = { detail: 'You are not an active member of this organization.' };
+    let deactivated = false;
+    server.use(
+      http.get(apiUrl('/organizations/acme/membership/'), () =>
+        deactivated ? HttpResponse.json(NOT_A_MEMBER, { status: 403 }) : HttpResponse.json(membership('AGENT')),
+      ),
+      http.get(apiUrl('/organizations/acme/tickets/'), () =>
+        deactivated ? HttpResponse.json(NOT_A_MEMBER, { status: 403 }) : HttpResponse.json(paginated([staffTicket()])),
+      ),
+    );
+    const { user } = renderApp('/app/tickets');
+    expect(await screen.findByRole('link', { name: /Printer offline/ })).toBeInTheDocument();
+
+    deactivated = true;
+    await user.click(screen.getAllByRole('link', { name: 'Dashboard' })[0]);
+
+    expect(await screen.findByText('This account isn\'t an active member of the "acme" workspace.')).toBeInTheDocument();
   });
 });
 
