@@ -39,11 +39,11 @@ export function AttachmentList({ attachments, download }: AttachmentListProps) {
             onClick={() => void save(attachment)}
             disabled={downloadingId === attachment.id}
             aria-label={`Download ${attachment.original_name}`}
-            className="group inline-flex max-w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 hover:border-brand-300 hover:bg-brand-50"
+            className="group inline-flex max-w-full items-center gap-2 rounded-lg border border-slate-200 bg-surface px-3 py-1.5 text-sm text-slate-700 hover:border-brand-300 hover:bg-brand-50"
           >
             <Paperclip className="size-4 shrink-0 text-slate-400" aria-hidden />
             <span className="truncate">{attachment.original_name}</span>
-            <span className="shrink-0 text-xs text-slate-400">{formatFileSize(attachment.size)}</span>
+            <span className="shrink-0 text-xs text-slate-500">{formatFileSize(attachment.size)}</span>
             {downloadingId === attachment.id ? (
               <Loader2 className="size-4 shrink-0 animate-spin text-brand-600" aria-hidden />
             ) : (

@@ -1,4 +1,13 @@
-import type { EmployeeRole, InvitationStatus, MembershipRole, TicketPriority, TicketStatus } from '@/api/types';
+import type {
+  AuditAction,
+  BillingCycle,
+  EmployeeRole,
+  InvitationStatus,
+  MembershipRole,
+  SubscriptionStatus,
+  TicketPriority,
+  TicketStatus,
+} from '@/api/types';
 
 export const TICKET_STATUSES: TicketStatus[] = ['OPEN', 'IN_PROGRESS', 'WAITING_ON_CUSTOMER', 'RESOLVED', 'CLOSED'];
 
@@ -40,4 +49,68 @@ export const INVITATION_STATUS_LABELS: Record<InvitationStatus, string> = {
   ACCEPTED: 'Accepted',
   EXPIRED: 'Expired',
   REVOKED: 'Revoked',
+};
+
+export const SUBSCRIPTION_STATUSES: SubscriptionStatus[] = ['TRIAL', 'ACTIVE', 'PAST_DUE', 'CANCELLED', 'EXPIRED'];
+
+export const SUBSCRIPTION_STATUS_LABELS: Record<SubscriptionStatus, string> = {
+  TRIAL: 'Trial',
+  ACTIVE: 'Active',
+  PAST_DUE: 'Past due',
+  CANCELLED: 'Cancelled',
+  EXPIRED: 'Expired',
+};
+
+export const BILLING_CYCLES: BillingCycle[] = ['MONTHLY', 'YEARLY', 'NONE'];
+
+export const BILLING_CYCLE_LABELS: Record<BillingCycle, string> = {
+  MONTHLY: 'Monthly',
+  YEARLY: 'Yearly',
+  NONE: 'Not billed',
+};
+
+export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
+  ORGANIZATION_ACTIVATED: 'Organization activated',
+  ORGANIZATION_SUSPENDED: 'Organization suspended',
+  PLAN_CREATED: 'Plan created',
+  PLAN_UPDATED: 'Plan updated',
+  PLAN_ACTIVATED: 'Plan activated',
+  PLAN_DEACTIVATED: 'Plan deactivated',
+  PLAN_DELETED: 'Plan deleted',
+  DEFAULT_PLAN_CHANGED: 'Default plan changed',
+  SUBSCRIPTION_ASSIGNED: 'Subscription assigned',
+  SUBSCRIPTION_UPDATED: 'Subscription changed',
+  SUBSCRIPTION_CANCELLED: 'Subscription cancelled',
+  SUBSCRIPTION_RENEWED: 'Subscription renewed',
+};
+
+export const AUDIT_ACTIONS = Object.keys(AUDIT_ACTION_LABELS) as AuditAction[];
+
+/** Readable names for the fields that platform audit entries record. */
+export const AUDIT_FIELD_LABELS: Partial<Record<string, string>> = {
+  name: 'Name',
+  code: 'Code',
+  description: 'Description',
+  monthly_price: 'Monthly price',
+  annual_price: 'Yearly price',
+  currency: 'Currency',
+  max_staff_members: 'Active staff members',
+  max_monthly_tickets: 'Tickets per month',
+  max_storage_bytes: 'File storage',
+  attachments_enabled: 'Attachments',
+  automation_enabled: 'Automation',
+  sla_enabled: 'SLA targets',
+  is_active: 'Active',
+  is_default: 'Default plan',
+  default_plan: 'Default plan',
+  plan: 'Plan',
+  status: 'Status',
+  billing_cycle: 'Billing cycle',
+  starts_at: 'Starts',
+  current_period_start: 'Current period starts',
+  current_period_end: 'Current period ends',
+  trial_ends_at: 'Trial ends',
+  grace_period_ends_at: 'Grace period ends',
+  cancel_at_period_end: 'Cancels at the end of the period',
+  ended_at: 'Ended',
 };

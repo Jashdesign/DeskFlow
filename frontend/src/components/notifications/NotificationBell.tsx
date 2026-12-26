@@ -99,7 +99,7 @@ export function NotificationBell({ scope, ticketHref, allHref }: NotificationBel
           id={panelId}
           role="region"
           aria-label="Recent notifications"
-          className="absolute right-0 z-30 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
+          className="absolute right-0 z-30 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-slate-200 bg-surface shadow-lg"
         >
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <h2 className="text-sm font-semibold text-slate-900">Notifications</h2>
@@ -114,7 +114,7 @@ export function NotificationBell({ scope, ticketHref, allHref }: NotificationBel
           </div>
           <div className="max-h-96 overflow-y-auto">
             {recent.isPending && <Spinner className="px-4 py-6" />}
-            {recent.isError && <p className="px-4 py-6 text-sm text-red-600">Notifications couldn't be loaded.</p>}
+            {recent.isError && <p className="px-4 py-6 text-sm text-red-700">Notifications couldn't be loaded.</p>}
             {recent.data?.results.length === 0 && (
               <p className="px-4 py-8 text-center text-sm text-slate-500">You're all caught up.</p>
             )}

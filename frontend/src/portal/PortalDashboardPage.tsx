@@ -94,7 +94,7 @@ function CustomerOverview() {
             <li key={status}>
               <Link
                 to={`${path('/tickets')}?status=${status}`}
-                className="block rounded-xl border border-slate-200 bg-white p-4 shadow-sm hover:border-brand-300"
+                className="block rounded-xl border border-slate-200 bg-surface p-4 shadow-sm hover:border-brand-300"
               >
                 <div className="flex items-center justify-between text-sm text-slate-500">
                   {CUSTOMER_STATUS_LABELS[status]}
@@ -104,7 +104,7 @@ function CustomerOverview() {
                   {count?.isPending ? (
                     <Spinner label="Loading" className="text-base" />
                   ) : count?.isError ? (
-                    <span className="text-sm font-normal text-red-600">Couldn't load</span>
+                    <span className="text-sm font-normal text-red-700">Couldn't load</span>
                   ) : (
                     count?.data.count
                   )}
@@ -141,8 +141,8 @@ function CustomerOverview() {
                   to={path(`/tickets/${ticket.number}`)}
                   className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 hover:bg-slate-50"
                 >
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-900">
-                    <span className="text-slate-400">#{ticket.number}</span> {ticket.subject}
+                  <span className="min-w-0 basis-full truncate text-sm font-medium text-slate-900 sm:flex-1">
+                    <span className="text-slate-500">#{ticket.number}</span> {ticket.subject}
                   </span>
                   <StatusBadge status={ticket.status} forCustomer />
                   <span className="text-xs text-slate-500">{formatRelative(ticket.updated_at)}</span>

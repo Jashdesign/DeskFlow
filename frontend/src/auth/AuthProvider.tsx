@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react
 
 import { getCurrentUser, login, revokeRefreshToken } from '@/api/auth';
 import { refreshAccessToken } from '@/api/client';
-import { clearTokens, getAccessToken, getRefreshToken, onSessionExpired, saveTokens } from '@/api/tokens';
+import { clearTokens, getAccessToken, getRefreshToken, onSessionExpired, startSession } from '@/api/tokens';
 import type { CurrentUser } from '@/api/types';
 import { clearWorkspace } from '@/staff/workspace';
 
@@ -55,7 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // already empty it, so no other account's data can be left in it. Keeping
   // public data (such as the portal's organization) keeps the page mounted.
   const signIn = useCallback(async (email: string, password: string) => {
-    saveTokens(await login(email, password));
+    startSession(await login(email, password));
     try {
       const user = await getCurrentUser();
       setState({ status: 'signed-in', user, sessionExpired: false });

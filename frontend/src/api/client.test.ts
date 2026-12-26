@@ -5,7 +5,7 @@ import { apiUrl, server } from '@/test/server';
 
 import { api } from './client';
 import { ApiError, toApiError } from './errors';
-import { getAccessToken, getRefreshToken, onSessionExpired, saveTokens } from './tokens';
+import { getAccessToken, getRefreshToken, onSessionExpired, startSession } from './tokens';
 
 /** The ApiError a request fails with. */
 async function failure(request: Promise<unknown>) {
@@ -24,7 +24,7 @@ describe('token refresh', () => {
   afterEach(() => unsubscribe.splice(0).forEach((stop) => stop()));
 
   it('refreshes once for concurrent 401s and retries each request with the new token', async () => {
-    saveTokens({ access: 'expired-access', refresh: 'refresh-1' });
+    startSession({ access: 'expired-access', refresh: 'refresh-1' });
     const refreshBodies: unknown[] = [];
     server.use(
       http.post(apiUrl('/auth/refresh/'), async ({ request }) => {
@@ -46,7 +46,7 @@ describe('token refresh', () => {
   });
 
   it('ends the session once when the refresh token is rejected', async () => {
-    saveTokens({ access: 'expired-access', refresh: 'revoked' });
+    startSession({ access: 'expired-access', refresh: 'revoked' });
     const expired = vi.fn();
     unsubscribe.push(onSessionExpired(expired));
     let refreshCalls = 0;
@@ -70,7 +70,7 @@ describe('token refresh', () => {
   });
 
   it('retries a request only once, even if the new token is rejected too', async () => {
-    saveTokens({ access: 'expired-access', refresh: 'refresh-1' });
+    startSession({ access: 'expired-access', refresh: 'refresh-1' });
     let refreshCalls = 0;
     let requestCalls = 0;
     server.use(
@@ -89,7 +89,7 @@ describe('token refresh', () => {
   });
 
   it('keeps the session when refreshing is rate limited', async () => {
-    saveTokens({ access: 'expired-access', refresh: 'refresh-1' });
+    startSession({ access: 'expired-access', refresh: 'refresh-1' });
     server.use(
       http.post(apiUrl('/auth/refresh/'), () =>
         HttpResponse.json({ detail: 'Request was throttled. Expected available in 30 seconds.' }, { status: 429 }),
@@ -102,7 +102,7 @@ describe('token refresh', () => {
   });
 
   it('sends no token with anonymous requests and never refreshes them', async () => {
-    saveTokens({ access: 'some-access', refresh: 'refresh-1' });
+    startSession({ access: 'some-access', refresh: 'refresh-1' });
     const refresh = vi.fn();
     let authorization: string | null = 'not called';
     server.use(
@@ -118,6 +118,52 @@ describe('token refresh', () => {
     });
     expect(authorization).toBeNull();
     expect(refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe('duplicated tabs', () => {
+  const channels: BroadcastChannel[] = [];
+  afterEach(() => channels.splice(0).forEach((channel) => channel.close()));
+
+  /** Stands in for a duplicated tab: it has a copy of sessionStorage, and so joins the same session. */
+  function tabOfThisSession() {
+    const channel = new BroadcastChannel(`deskflow.session.${sessionStorage.getItem('deskflow.session')}`);
+    channels.push(channel);
+    return channel;
+  }
+
+  it('hands a refreshed token to the tabs of the same sign-in only', async () => {
+    startSession({ access: 'other-access', refresh: 'other-refresh' });
+    const earlierSignIn: unknown[] = [];
+    tabOfThisSession().onmessage = (event: MessageEvent<unknown>) => earlierSignIn.push(event.data);
+    startSession({ access: 'expired-access', refresh: 'refresh-1' });
+    const received = new Promise((resolve) => {
+      tabOfThisSession().onmessage = (event: MessageEvent<unknown>) => resolve(event.data);
+    });
+    server.use(
+      http.post(apiUrl('/auth/refresh/'), () => HttpResponse.json({ access: 'new-access', refresh: 'refresh-2' })),
+      http.get(apiUrl('/things/1/'), ({ request }) =>
+        request.headers.get('Authorization') === 'Bearer new-access' ? HttpResponse.json({ id: '1' }) : tokenRejected(),
+      ),
+    );
+
+    await api.get('/things/1/');
+
+    expect(await received).toEqual({ previous: 'refresh-1', refresh: 'refresh-2' });
+    expect(earlierSignIn).toEqual([]);
+  });
+
+  it('takes the token another tab refreshed, but never an older one', async () => {
+    startSession({ access: 'some-access', refresh: 'refresh-1' });
+    const otherTab = tabOfThisSession();
+
+    otherTab.postMessage({ previous: 'refresh-1', refresh: 'refresh-2' });
+    await vi.waitFor(() => expect(getRefreshToken()).toBe('refresh-2'));
+    // A late message about a token this tab no longer holds is ignored, so the next one still applies.
+    otherTab.postMessage({ previous: 'refresh-1', refresh: 'refresh-3' });
+    otherTab.postMessage({ previous: 'refresh-2', refresh: 'refresh-4' });
+    await vi.waitFor(() => expect(getRefreshToken()).toBe('refresh-4'));
+    expect(getAccessToken()).toBe('some-access');
   });
 });
 
@@ -143,6 +189,24 @@ describe('API errors', () => {
       subject: ['This field is required.'],
       attachments: ['File 2: Files of this type are not allowed.'],
     });
+  });
+
+  it("keeps a form field named code, but not DRF's error code", async () => {
+    server.use(
+      http.post(apiUrl('/platform/plans/'), () =>
+        HttpResponse.json({ code: ['A plan with this code already exists.'] }, { status: 400 }),
+      ),
+      http.get(apiUrl('/platform/dashboard/'), () =>
+        HttpResponse.json({ detail: 'Only DeskFlow platform administrators can do this.', code: 'permission_denied' }, { status: 403 }),
+      ),
+    );
+    const fieldError = await failure(api.post('/platform/plans/', {}));
+    expect(fieldError.fieldErrors).toEqual({ code: ['A plan with this code already exists.'] });
+    expect(fieldError.message).toBe('A plan with this code already exists.');
+
+    const refused = await failure(api.get('/platform/dashboard/'));
+    expect(refused.fieldErrors).toEqual({});
+    expect(refused.message).toBe('Only DeskFlow platform administrators can do this.');
   });
 
   it('turns throttling into a readable wait time', async () => {

@@ -6,7 +6,7 @@ import { HttpResponse, http } from 'msw';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 
 import { AppProviders } from '@/App';
-import { saveTokens } from '@/api/tokens';
+import { startSession } from '@/api/tokens';
 import type { CurrentUser, MembershipRole } from '@/api/types';
 import type { Site } from '@/config/site';
 import { createQueryClient } from '@/queryClient';
@@ -34,7 +34,7 @@ export function renderApp(path: string, { site = { kind: 'local' }, state }: { s
 
 /** Starts the test signed in, as if the tab had been reloaded with a live session. */
 export function signInAs(user: CurrentUser = adminUser) {
-  saveTokens({ access: 'test-access', refresh: 'test-refresh' });
+  startSession({ access: 'test-access', refresh: 'test-refresh' });
   server.use(http.get(apiUrl('/auth/me/'), () => HttpResponse.json(user)));
 }
 

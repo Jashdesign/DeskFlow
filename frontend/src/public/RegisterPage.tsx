@@ -116,7 +116,7 @@ function RegistrationForm({ onRegistered }: { onRegistered: (registration: Regis
       </p>
       <form onSubmit={handleSubmit(submit)} noValidate className="mt-8 space-y-8">
         {formError && <Alert tone="error">{formError}</Alert>}
-        <fieldset className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <fieldset className="rounded-xl border border-slate-200 bg-surface p-6 shadow-sm">
           <legend className="px-1 text-base font-semibold text-slate-900">Company</legend>
           <div className="mt-2 grid gap-5 sm:grid-cols-2">
             <TextField
@@ -153,7 +153,7 @@ function RegistrationForm({ onRegistered }: { onRegistered: (registration: Regis
           </div>
         </fieldset>
 
-        <fieldset className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <fieldset className="rounded-xl border border-slate-200 bg-surface p-6 shadow-sm">
           <legend className="px-1 text-base font-semibold text-slate-900">Your Company Admin account</legend>
           <div className="mt-2 grid gap-5 sm:grid-cols-2">
             <TextField
@@ -210,7 +210,7 @@ function RegistrationComplete({ registration }: { registration: RegistrationResp
   const { organization, admin } = registration;
   const portalIsLink = /^https?:\/\//.test(organization.portal_url);
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+    <section className="rounded-2xl border border-slate-200 bg-surface p-8 shadow-sm">
       <MailCheck className="size-10 text-brand-600" aria-hidden />
       <h1 className="mt-4 text-2xl font-semibold text-slate-900">Check your email</h1>
       <p className="mt-2 text-slate-600">

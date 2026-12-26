@@ -56,8 +56,9 @@ class Organization(models.Model):
 
 class MembershipRole(models.TextChoices):
     """
-    Organisation-level roles. Platform administration uses User.is_staff and
-    is_superuser, so there is deliberately no SUPER_ADMIN here.
+    Organisation-level roles. Platform Admins are active superusers
+    (User.is_superuser; see apps.platform_admin.permissions), so there is
+    deliberately no SUPER_ADMIN here.
     """
 
     ADMIN = "ADMIN", "Company Admin"

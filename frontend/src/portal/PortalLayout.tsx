@@ -9,6 +9,7 @@ import { useAuth } from '@/auth/context';
 import { SiteLink } from '@/components/SiteLink';
 import { AuthPage } from '@/components/layout/AuthPage';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
+import { ThemeMenu } from '@/components/ThemeMenu';
 import { Avatar } from '@/components/ui/Avatar';
 import { PageLoader, QueryError } from '@/components/ui/Feedback';
 import { Menu } from '@/components/ui/Menu';
@@ -124,11 +125,11 @@ function PortalShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-screen flex-col bg-slate-50">
       <a
         href="#main"
-        className="sr-only z-50 rounded-lg bg-white px-4 py-2 text-sm font-medium shadow focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+        className="sr-only z-50 rounded-lg bg-surface px-4 py-2 text-sm font-medium shadow focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
       >
         Skip to content
       </a>
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-surface/95 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-5xl items-center gap-4 px-4 sm:px-6">
           <Link to={path('/')} className="flex min-w-0 items-center gap-2 rounded-lg">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white">
@@ -145,6 +146,7 @@ function PortalShell({ children }: { children: ReactNode }) {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-2 md:ml-2">
+            <ThemeMenu />
             {access === 'customer' && (
               <NotificationBell
                 scope={{ audience: 'customer', slug: organization.slug }}
@@ -166,7 +168,7 @@ function PortalShell({ children }: { children: ReactNode }) {
       <main id="main" className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 lg:py-8">
         {children}
       </main>
-      <footer className="border-t border-slate-200 bg-white">
+      <footer className="border-t border-slate-200 bg-surface">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-slate-500 sm:px-6">
           <p>
             © {YEAR} {organization.name}

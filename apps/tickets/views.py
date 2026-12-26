@@ -24,10 +24,13 @@ from apps.organizations.views import (
     ADMIN_ERRORS,
     ADMIN_ONLY,
     NOT_FOUND_404,
+    READ_ONLY_403,
     STAFF_ERRORS,
     STAFF_ONLY,
     business_rule_error,
 )
+from apps.platform_admin import access
+from apps.platform_admin.permissions import SubscriptionAllowsChanges
 
 from . import services
 from .models import Category, Ticket, TicketComment
@@ -48,6 +51,7 @@ from .serializers import (
     StaffTicketListSerializer,
     StaffTicketUpdateSerializer,
     TicketHistorySerializer,
+    TicketSubmissionCheckSerializer,
     TicketSubmissionConfirmSerializer,
     TicketSubmissionSerializer,
 )
@@ -65,6 +69,22 @@ CUSTOMER_ONLY = (
     "tickets: any other ticket number gets 404."
 )
 PUBLIC = "\n\n**Access:** public; no authentication."
+
+FILES_403 = " Files are also refused with 403 when the plan doesn't include attachments or has no storage left."
+TICKET_LIMIT_403 = (
+    "\n\nRefused with 403 while the organization's DeskFlow subscription has ended, or once it has "
+    "reached its plan's monthly ticket limit."
+)
+PLAN_403_EXAMPLES = [
+    OpenApiExample("Subscription ended", value={"detail": access.READ_ONLY}),
+    OpenApiExample(
+        "Monthly ticket limit",
+        value={
+            "detail": "This organization can't accept new tickets this month: it has reached its plan's "
+            "monthly ticket limit."
+        },
+    ),
+]
 
 CUSTOMER_ERRORS = {
     401: NOT_AUTHENTICATED_401,
@@ -157,7 +177,7 @@ CATEGORY_400 = OpenApiResponse(
         summary="Create a ticket category",
         description=(
             "Names are trimmed and must be unique within the organization, ignoring "
-            "letter case. Other organizations can use the same name." + ADMIN_ONLY
+            "letter case. Other organizations can use the same name." + READ_ONLY_403 + ADMIN_ONLY
         ),
         responses={201: CategorySerializer, 400: CATEGORY_400, **ADMIN_ERRORS},
     ),
@@ -166,14 +186,16 @@ CATEGORY_400 = OpenApiResponse(
         summary="Update a ticket category",
         description=(
             "Rename a category, or set `is_active` to `false` to stop offering it for "
-            "new tickets. Tickets that already use it keep it." + ADMIN_ONLY
+            "new tickets. Tickets that already use it keep it." + READ_ONLY_403 + ADMIN_ONLY
         ),
         responses={200: CategorySerializer, 400: CATEGORY_400, **ADMIN_ERRORS},
     ),
     destroy=extend_schema(
         tags=[CATEGORIES_TAG],
         summary="Delete a ticket category",
-        description="Only a category that no ticket uses can be deleted; deactivate it otherwise." + ADMIN_ONLY,
+        description=(
+            "Only a category that no ticket uses can be deleted; deactivate it otherwise." + READ_ONLY_403 + ADMIN_ONLY
+        ),
         responses={
             204: None,
             400: OpenApiResponse(
@@ -187,7 +209,7 @@ CATEGORY_400 = OpenApiResponse(
 class CategoryViewSet(OrganizationScopedMixin, ListModelMixin, CreateModelMixin, DestroyModelMixin, GenericViewSet):
     queryset = Category.objects.order_by("name", "pk")
     serializer_class = CategorySerializer
-    permission_classes = [IsOrganizationAdmin]
+    permission_classes = [IsOrganizationAdmin, SubscriptionAllowsChanges]
     throttle_scope = "user"
     lookup_url_kwarg = "category_id"
     lookup_value_converter = "int"
@@ -274,7 +296,7 @@ class PublicCategoryListView(OrganizationContextMixin, ListAPIView):
             "can set any status. Other fields can't be changed and are ignored. Each "
             "value that actually changes is recorded in the ticket's history.\n\n"
             "Assignees must be active Company Admins or Support Agents of the "
-            "organization, and categories active categories of it." + STAFF_ONLY
+            "organization, and categories active categories of it." + READ_ONLY_403 + STAFF_ONLY
         ),
         request=StaffTicketUpdateSerializer,
         responses={
@@ -300,7 +322,7 @@ class StaffTicketViewSet(OrganizationScopedMixin, ListModelMixin, RetrieveModelM
     queryset = Ticket.objects.select_related("customer__user", "assigned_to__user", "category").order_by(
         "-updated_at", "-pk"
     )
-    permission_classes = [IsOrganizationStaff]
+    permission_classes = [IsOrganizationStaff, SubscriptionAllowsChanges]
     throttle_scope = "user"
     lookup_field = "number"
     lookup_url_kwarg = "ticket_number"
@@ -343,7 +365,7 @@ class StaffTicketViewSet(OrganizationScopedMixin, ListModelMixin, RetrieveModelM
         description=(
             "Add a public reply (`is_internal` false, the default) or an internal "
             "note that customers never see. Comments can't be edited or deleted. "
-            "Send multipart/form-data to attach up to 5 files." + STAFF_ONLY
+            "Send multipart/form-data to attach up to 5 files." + READ_ONLY_403 + FILES_403 + STAFF_ONLY
         ),
         request={
             "multipart/form-data": StaffCommentCreateSerializer,
@@ -405,7 +427,7 @@ class StaffTicketViewSet(OrganizationScopedMixin, ListModelMixin, RetrieveModelM
             "the organization, and customers whose access was deactivated, get 403. "
             "Status, priority and assignee are set by the organization, never by the "
             "request.\n\nSend multipart/form-data to attach up to 5 files. Limited to "
-            "20 tickets per hour per user.\n\n**Access:** JWT access token."
+            "20 tickets per hour per user." + TICKET_LIMIT_403 + FILES_403 + "\n\n**Access:** JWT access token."
         ),
         request={
             "multipart/form-data": CustomerTicketCreateSerializer,
@@ -417,8 +439,11 @@ class StaffTicketViewSet(OrganizationScopedMixin, ListModelMixin, RetrieveModelM
             **CUSTOMER_ERRORS,
             403: OpenApiResponse(
                 response=DetailSerializer,
-                description="A staff member of this organization, or deactivated customer access.",
-                examples=[OpenApiExample("Staff", value={"detail": services.STAFF_CANNOT_SUBMIT})],
+                description=(
+                    "A staff member of this organization, deactivated customer access, or refused by the "
+                    "organization's plan."
+                ),
+                examples=[OpenApiExample("Staff", value={"detail": services.STAFF_CANNOT_SUBMIT}), *PLAN_403_EXAMPLES],
             ),
             404: NOT_FOUND_404,
         },
@@ -453,7 +478,7 @@ class StaffTicketViewSet(OrganizationScopedMixin, ListModelMixin, RetrieveModelM
 class CustomerTicketViewSet(OrganizationContextMixin, CreateModelMixin, ListModelMixin, RetrieveModelMixin, GenericViewSet):
     """A customer's own tickets in one organization's support portal."""
 
-    permission_classes = [IsOrganizationCustomer]
+    permission_classes = [IsOrganizationCustomer, SubscriptionAllowsChanges]
     lookup_field = "number"
     lookup_url_kwarg = "ticket_number"
     lookup_value_converter = "int"
@@ -498,7 +523,9 @@ class CustomerTicketViewSet(OrganizationContextMixin, CreateModelMixin, ListMode
     @extend_schema(
         tags=[CUSTOMER_TICKETS_TAG],
         summary="Close my ticket",
-        description="Close a ticket that isn't closed yet. Closed tickets can't be reopened." + CUSTOMER_ONLY,
+        description=(
+            "Close a ticket that isn't closed yet. Closed tickets can't be reopened." + READ_ONLY_403 + CUSTOMER_ONLY
+        ),
         request=None,
         responses={200: CustomerTicketListSerializer, 400: TICKET_STATE_400, **CUSTOMER_ERRORS},
     )
@@ -515,7 +542,7 @@ class CustomerTicketViewSet(OrganizationContextMixin, CreateModelMixin, ListMode
         summary="Reopen my ticket",
         description=(
             "Put a `RESOLVED` ticket back to `OPEN`. A `CLOSED` ticket can't be "
-            "reopened: open a new ticket instead." + CUSTOMER_ONLY
+            "reopened: open a new ticket instead." + READ_ONLY_403 + CUSTOMER_ONLY
         ),
         request=None,
         responses={200: CustomerTicketListSerializer, 400: TICKET_STATE_400, **CUSTOMER_ERRORS},
@@ -542,7 +569,10 @@ class CustomerTicketViewSet(OrganizationContextMixin, CreateModelMixin, ListMode
         description=(
             "Add a reply. Replying to a ticket that is `WAITING_ON_CUSTOMER` or "
             "`RESOLVED` puts it back to `OPEN`; a `CLOSED` ticket can't get replies "
-            "(open a new ticket). Send multipart/form-data to attach up to 5 files." + CUSTOMER_ONLY
+            "(open a new ticket). Send multipart/form-data to attach up to 5 files."
+            + READ_ONLY_403
+            + FILES_403
+            + CUSTOMER_ONLY
         ),
         request={
             "multipart/form-data": CustomerCommentCreateSerializer,
@@ -614,7 +644,7 @@ class TicketSubmissionView(OrganizationContextMixin, GenericAPIView):
             "The response is always the same 202, so it reveals nothing about the "
             "email address. Each address can have at most 3 unconfirmed requests per "
             "organization at a time; further ones are silently dropped. Limited to "
-            "5 requests per hour per IP address." + PUBLIC
+            "5 requests per hour per IP address." + TICKET_LIMIT_403 + PUBLIC
         ),
         responses={
             202: OpenApiResponse(
@@ -632,6 +662,11 @@ class TicketSubmissionView(OrganizationContextMixin, GenericAPIView):
                     ),
                 ],
             ),
+            403: OpenApiResponse(
+                response=DetailSerializer,
+                description="The organization can't accept new tickets now.",
+                examples=PLAN_403_EXAMPLES,
+            ),
             404: NOT_FOUND_404,
             429: TOO_MANY_REQUESTS_429,
         },
@@ -641,6 +676,36 @@ class TicketSubmissionView(OrganizationContextMixin, GenericAPIView):
         serializer.is_valid(raise_exception=True)
         services.submit_ticket_request(organization=self.organization, **serializer.validated_data)
         return Response({"detail": SUBMISSION_RECEIVED}, status=status.HTTP_202_ACCEPTED)
+
+
+@method_decorator(sensitive_post_parameters("token"), name="dispatch")
+class TicketSubmissionCheckView(OrganizationContextMixin, GenericAPIView):
+    serializer_class = TicketSubmissionCheckSerializer
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "link_check"
+
+    @extend_schema(
+        tags=[CUSTOMER_TICKETS_TAG],
+        summary="Check a ticket request confirmation link",
+        description=(
+            "Whether the `token` from a visitor's confirmation email can still be confirmed, so the page can "
+            "say so before asking for a password. Nothing is changed. No JWT is needed. Limited to 30 checks "
+            "per hour per IP address."
+        ),
+        responses={
+            204: OpenApiResponse(description="The request can still be confirmed."),
+            400: OpenApiResponse(
+                description="Invalid, expired or already confirmed token.",
+                examples=[OpenApiExample("Expired", value={"token": ["This confirmation link has expired."]})],
+            ),
+            404: NOT_FOUND_404,
+            429: TOO_MANY_REQUESTS_429,
+        },
+    )
+    def post(self, request, *args, **kwargs):
+        self.get_serializer(data=request.data).is_valid(raise_exception=True)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @method_decorator(sensitive_post_parameters("token", "password", "confirm_password"), name="dispatch")
@@ -667,7 +732,7 @@ class TicketSubmissionConfirmView(OrganizationContextMixin, GenericAPIView):
             "Staff members of the organization and deactivated customers get 403.\n\n"
             "Links expire after 24 hours and work only once. Inactive accounts are "
             "never activated here. Limited to 10 attempts per hour per IP address "
-            "(per user with a JWT)."
+            "(per user with a JWT)." + TICKET_LIMIT_403
         ),
         responses={
             201: OpenApiResponse(response=CustomerTicketSerializer, description="Ticket created."),
@@ -691,13 +756,15 @@ class TicketSubmissionConfirmView(OrganizationContextMixin, GenericAPIView):
                 response=DetailSerializer,
                 description=(
                     "The logged-in account's email isn't the request's, or it is a "
-                    "staff member or deactivated customer of the organization."
+                    "staff member or deactivated customer of the organization, or the "
+                    "organization can't accept new tickets now."
                 ),
                 examples=[
                     OpenApiExample(
                         "Different account",
                         value={"detail": "This request was made with a different email address."},
                     ),
+                    *PLAN_403_EXAMPLES,
                 ],
             ),
             404: NOT_FOUND_404,

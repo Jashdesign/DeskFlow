@@ -241,11 +241,11 @@ function MembersPanel() {
       ) : members.isError ? (
         <QueryError error={members.error} onRetry={() => void members.refetch()} />
       ) : members.data.results.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white">
+        <div className="rounded-xl border border-slate-200 bg-surface">
           <EmptyState icon={Users} title={filtered ? 'No team members match these filters' : 'No team members yet'} />
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-surface shadow-sm">
           <ul className="divide-y divide-slate-100">
             {members.data.results.map((member) => (
               <li key={member.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
@@ -271,7 +271,7 @@ function MembersPanel() {
             ))}
           </ul>
           <div className="border-t border-slate-100 px-4 py-3">
-            <Pagination page={page} count={members.data.count} noun="team members" onPageChange={setPage} />
+            <Pagination page={page} count={members.data.count} noun={['team member', 'team members']} onPageChange={setPage} />
           </div>
         </div>
       )}
@@ -351,11 +351,11 @@ function InvitationsPanel() {
       ) : invitations.isError ? (
         <QueryError error={invitations.error} onRetry={() => void invitations.refetch()} />
       ) : invitations.data.results.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white">
+        <div className="rounded-xl border border-slate-200 bg-surface">
           <EmptyState icon={Send} title={status ? 'No invitations with this status' : 'No invitations sent yet'} />
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-surface shadow-sm">
           <ul className="divide-y divide-slate-100">
             {invitations.data.results.map((invitation) => {
               const open = invitation.status === 'PENDING' || invitation.status === 'EXPIRED';
@@ -409,7 +409,7 @@ function InvitationsPanel() {
             })}
           </ul>
           <div className="border-t border-slate-100 px-4 py-3">
-            <Pagination page={page} count={invitations.data.count} noun="invitations" onPageChange={setPage} />
+            <Pagination page={page} count={invitations.data.count} noun={['invitation', 'invitations']} onPageChange={setPage} />
           </div>
         </div>
       )}

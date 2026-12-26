@@ -3,6 +3,7 @@ import { ArrowRight, CircleDot, Clock, Hourglass, Inbox, UserCheck, UserX, type 
 import { Link } from 'react-router';
 
 import { type StaffTicketFilters, listStaffTickets } from '@/api/tickets';
+import type { StaffTicketSummary } from '@/api/types';
 import { useAuth } from '@/auth/context';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { StatusBadge } from '@/components/tickets/TicketBadges';
@@ -66,12 +67,19 @@ export default function DashboardPage() {
     queryKey: staffKeys.ticketList(slug, { page: 1 }),
     queryFn: () => listStaffTickets(slug, { page: 1 }),
   });
+  // "Your queue" lists the first pages of the two "assigned to you" counts.
+  const assignedToYou = counts.filter((_, index) => cards[index]?.filters.assigned_to !== undefined);
+  const queueError = assignedToYou.find((query) => query.isError)?.error;
+  const queue = assignedToYou
+    .flatMap((query) => query.data?.results ?? [])
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    .slice(0, 5);
 
   return (
     <>
       <PageHeader
         title="Dashboard"
-        description={`Welcome back${user?.first_name ? `, ${user.first_name}` : ''}. Here's where ${membership.organization.name}'s tickets stand.`}
+        description={`Welcome back${user?.first_name ? `, ${user.first_name}` : ''}. Here's how tickets at ${membership.organization.name} stand.`}
         actions={
           <Link to={path('/tickets')} className={buttonStyles('primary')}>
             View all tickets
@@ -87,7 +95,7 @@ export default function DashboardPage() {
             <li key={card.label}>
               <Link
                 to={`${path('/tickets')}?${card.query}`}
-                className="flex items-center gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition-colors hover:border-brand-300"
+                className="flex items-center gap-4 rounded-xl border border-slate-200 bg-surface p-5 shadow-sm transition-colors hover:border-brand-300"
               >
                 <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
                   <Icon className="size-5" aria-hidden />
@@ -125,28 +133,7 @@ export default function DashboardPage() {
           {recent.data?.results.length === 0 && (
             <EmptyState title="No tickets yet" description="Tickets from your customer portal will appear here." />
           )}
-          {recent.data && recent.data.results.length > 0 && (
-            <ul className="divide-y divide-slate-100">
-              {recent.data.results.slice(0, 8).map((ticket) => (
-                <li key={ticket.number}>
-                  <Link
-                    to={path(`/tickets/${ticket.number}`)}
-                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50"
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium text-slate-900">
-                        <span className="text-slate-400">#{ticket.number}</span> {ticket.subject}
-                      </span>
-                      <span className="block text-xs text-slate-500">
-                        {fullName(ticket.customer)} · updated {formatRelative(ticket.updated_at)}
-                      </span>
-                    </span>
-                    <StatusBadge status={ticket.status} />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
+          {recent.data && recent.data.results.length > 0 && <TicketRows tickets={recent.data.results.slice(0, 8)} />}
         </Card>
 
         {isAdmin ? (
@@ -173,17 +160,70 @@ export default function DashboardPage() {
             </ul>
           </Card>
         ) : (
-          <Card title="Your queue">
-            <p className="text-sm text-slate-600">
-              Open tickets assigned to you are counted above. Pick up unassigned tickets from the{' '}
-              <Link to={`${path('/tickets')}?status=OPEN&assignee=unassigned`} className="font-medium text-brand-700 hover:underline">
-                unassigned queue
+          <Card
+            title="Your queue"
+            description="Open and in progress, assigned to you"
+            actions={
+              <Link
+                to={`${path('/tickets')}?assignee=me`}
+                className="inline-flex items-center gap-1 text-sm font-medium text-brand-700 hover:underline"
+              >
+                All yours <ArrowRight className="size-4" aria-hidden />
               </Link>
-              .
-            </p>
+            }
+            bodyClassName="p-0"
+          >
+            {queueError ? (
+              <div className="p-5">
+                <QueryError error={queueError} onRetry={() => assignedToYou.forEach((query) => void query.refetch())} />
+              </div>
+            ) : assignedToYou.some((query) => query.isPending) ? (
+              <Spinner className="px-5 py-6" />
+            ) : queue.length === 0 ? (
+              <EmptyState
+                title="Nothing assigned to you"
+                description={
+                  <>
+                    Pick up a ticket from the{' '}
+                    <Link to={`${path('/tickets')}?status=OPEN&assignee=unassigned`} className="font-medium text-brand-700 hover:underline">
+                      unassigned queue
+                    </Link>
+                    .
+                  </>
+                }
+              />
+            ) : (
+              <TicketRows tickets={queue} />
+            )}
           </Card>
         )}
       </div>
     </>
+  );
+}
+
+function TicketRows({ tickets }: { tickets: StaffTicketSummary[] }) {
+  const { path } = useStaff();
+  return (
+    <ul className="divide-y divide-slate-100">
+      {tickets.map((ticket) => (
+        <li key={ticket.number}>
+          <Link
+            to={path(`/tickets/${ticket.number}`)}
+            className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50"
+          >
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-medium text-slate-900">
+                <span className="text-slate-500">#{ticket.number}</span> {ticket.subject}
+              </span>
+              <span className="block text-xs text-slate-500">
+                {fullName(ticket.customer)} · updated {formatRelative(ticket.updated_at)}
+              </span>
+            </span>
+            <StatusBadge status={ticket.status} />
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }

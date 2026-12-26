@@ -113,6 +113,8 @@ class Ticket(models.Model):
         indexes = [
             # The staff ticket queue filters by organisation and status.
             models.Index(fields=["organization", "status"], name="ticket_org_status_idx"),
+            # Plan limits count an organisation's tickets created this month.
+            models.Index(fields=["organization", "created_at"], name="ticket_org_created_idx"),
         ]
 
     def __str__(self):

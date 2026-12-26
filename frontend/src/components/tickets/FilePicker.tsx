@@ -70,12 +70,15 @@ export function FilePicker({ files, onChange, error, disabled }: FilePickerProps
               className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-1.5 text-sm"
             >
               <span className="min-w-0 truncate text-slate-700">
-                {file.name} <span className="text-xs text-slate-400">({formatFileSize(file.size)})</span>
+                {file.name} <span className="text-xs text-slate-500">({formatFileSize(file.size)})</span>
               </span>
               <button
                 type="button"
                 disabled={disabled}
-                onClick={() => onChange(files.filter((_, position) => position !== index))}
+                onClick={() => {
+                  setProblem(null);
+                  onChange(files.filter((_, position) => position !== index));
+                }}
                 aria-label={`Remove ${file.name}`}
                 className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600"
               >
@@ -86,7 +89,7 @@ export function FilePicker({ files, onChange, error, disabled }: FilePickerProps
         </ul>
       )}
       {message && (
-        <p role="alert" className="mt-2 text-sm text-red-600">
+        <p role="alert" className="mt-2 text-sm text-red-700">
           {message}
         </p>
       )}

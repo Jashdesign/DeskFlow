@@ -15,7 +15,10 @@ through a single REST API; reports come in a later module.
 > notifications, category-based assignment, SLA tracking and escalation,
 > customer reminders and automatic closing, run in the background by Celery.
 > Module 05 adds the [frontend](#frontend-react): the public website with
-> company registration, the staff app and the customer portals.
+> company registration, the staff app and the customer portals. Module 06 adds
+> [platform administration](#platform-administration--plans): plans with
+> limits, organisation subscriptions, quotas enforced by the API, an audit log
+> and the platform admin UI.
 > See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
 ---
@@ -85,6 +88,14 @@ DeskFlow/
 │   │   ├── tasks.py                 # Celery task run every minute by Beat
 │   │   ├── serializers.py, views.py, urls.py
 │   │   └── tests/                   # API, assignment, SLA, reminders and auto-close, concurrency
+│   ├── platform_admin/  # DeskFlow's own administration: plans, subscriptions, quotas, audit log
+│   │   ├── models.py                # Plan, OrganizationSubscription, PlatformAuditLog
+│   │   ├── access.py                # Plan limits, feature switches and the read-only policy
+│   │   ├── permissions.py           # IsPlatformAdmin, SubscriptionAllowsChanges
+│   │   ├── services.py              # Audited changes to organisations, plans and subscriptions
+│   │   ├── serializers.py, views.py, urls.py   # /api/v1/platform/..., tenant subscription and usage
+│   │   └── tests/                   # Security, organisations, plans, subscriptions, quotas,
+│   │                                # audit log, PostgreSQL concurrency
 │   └── reporting/       # Reports & analytics     (later module)
 ├── config/
 │   ├── settings.py      # Settings, read from environment variables
@@ -105,6 +116,7 @@ DeskFlow/
 │   │   ├── public/, account/        # Website, registration, email-link pages
 │   │   ├── staff/                   # Staff app pages
 │   │   ├── portal/                  # Customer portal pages
+│   │   ├── platform/                # Platform administration pages
 │   │   ├── test/                    # Test setup, MSW server, fixtures
 │   │   ├── routes.tsx, main.tsx
 │   ├── .env.example                 # VITE_API_BASE_URL, VITE_ROOT_DOMAIN
@@ -227,7 +239,10 @@ python manage.py createsuperuser
 ```
 
 `createsuperuser` asks for an **email address** (there is no username) and a
-password.
+password. An active superuser is also a **Platform Admin**: it can sign in to
+[platform administration](#platform-administration--plans) (`/platform/`
+locally). Create platform accounts only this way or in the Django admin; no
+API can grant them.
 
 ### 8. Run the development server
 
@@ -286,11 +301,18 @@ writes to `deskflow_db`. Choose one of these setups:
 Without either setup, Django stops with `permission denied to create database`.
 
 The `test_postgresql_concurrency.py` modules in `apps/organizations`,
-`apps/tickets`, `apps/notifications` and `apps/automation` check row locks,
-`SKIP LOCKED`, constraints and rollbacks with real concurrent transactions
-(separate threads, each with its own connection). They run only on
-PostgreSQL and are skipped elsewhere, so run the suite on PostgreSQL before
-merging.
+`apps/tickets`, `apps/notifications`, `apps/automation` and
+`apps/platform_admin` check row locks, `SKIP LOCKED`, constraints and
+rollbacks with real concurrent transactions (separate threads, each with its
+own connection). They run only on PostgreSQL and are skipped elsewhere, so
+run the suite on PostgreSQL before merging.
+
+To run one app's tests, name it, for example the platform administration
+tests:
+
+```powershell
+python manage.py test apps.platform_admin --keepdb --noinput
+```
 
 The test runner (`config/test_runner.py`) runs Celery tasks in-process, so
 tests never publish to Redis or reach a running worker, and emails go to
@@ -508,7 +530,7 @@ now.
 
 | User type | Stored as | Can do |
 |---|---|---|
-| Platform Super Admin | `User.is_superuser` / `is_staff` | Django admin. **No** tenant API access unless they also hold a membership |
+| Platform Admin | Active `User.is_superuser` | Django admin and platform administration (`/api/v1/platform/`). **No** tenant API access unless they also hold a membership |
 | Company Admin | Membership `ADMIN` | Everything an agent can, plus employees, invitations and ticket categories |
 | Support Agent | Membership `AGENT` | Ticket queue: view, assign, update, reply, internal notes, history; read the employee list. No employee management, invitations or category changes |
 | Customer | Membership `CUSTOMER` | Customer portal: their own tickets only. Never staff endpoints |
@@ -542,7 +564,9 @@ Each one:
   safety net for a view that forgets to scope.
 
 `is_staff` / `is_superuser` are never consulted, so platform administration
-stays separate from tenant administration.
+stays separate from tenant administration. Platform endpoints have their own
+permission, `IsPlatformAdmin` (`apps/platform_admin/permissions.py`): active
+superusers only; `is_staff` alone is not enough.
 
 ---
 
@@ -1000,6 +1024,144 @@ on two workers at once, never repeats an action.
 
 ---
 
+## Platform administration & plans
+
+DeskFlow's own staff manage organisations, plans and subscriptions through
+`/api/v1/platform/` and the platform UI (`/platform/` locally,
+`admin.<root domain>` in production). DeskFlow takes **no payments**: plan
+prices are for reference only, and there is no checkout, invoice, payment
+gateway or automatic card charging. Platform Admins administer subscriptions
+**by hand**: they assign plans, change them, extend trials, renew, cancel and
+mark subscriptions past due or expired, and every change is audited.
+
+### Platform Admins
+
+- An active superuser (`User.is_superuser`), created with `createsuperuser` or
+  in the Django admin. No API can grant it, and `is_staff` alone is not enough.
+- Platform Admins get no tenant access: organisation endpoints still require a
+  membership.
+
+### Plans
+
+- **Limits:** active staff members (Company Admins and Support Agents), tickets
+  per calendar month (UTC) and attachment storage. Empty (`null`) means
+  **unlimited**, `0` means **none**; the staff limit is at least 1.
+- **Features:** attachments, automation (assignment rules, reminders,
+  auto-close) and SLA tracking.
+- **Default plan:** at most one (a partial unique constraint), and it must be
+  active. A newly registered organisation gets it as an `ACTIVE`, unbilled
+  subscription in the registration's transaction. Without a default plan, new
+  organisations get no subscription. Choose it with **Make default** on the
+  plan's page, or `PATCH platform/plans/<id>/` with `{"is_default": true}`;
+  the previous default stops being the default in the same transaction.
+- Deactivated plans can't be newly assigned; organisations already on them keep
+  them. Only plans that no subscription uses can be deleted. The default plan
+  can be neither deactivated nor deleted.
+- Migrations create no plans, and organisations that existed before Module 06
+  got no subscription.
+
+### Subscriptions
+
+One per organisation: `TRIAL`, `ACTIVE`, `PAST_DUE`, `CANCELLED` or `EXPIRED`,
+billed `MONTHLY`, `YEARLY` or not at all (`NONE`).
+
+| Status | Organisation can make changes |
+|---|---|
+| `ACTIVE` | Yes |
+| `TRIAL` | Until `trial_ends_at` |
+| `PAST_DUE` | Until `grace_period_ends_at` |
+| `CANCELLED` at the end of the period | Until `current_period_end` |
+| `CANCELLED` immediately, `EXPIRED` | No |
+
+Access follows these dates. Lapsed trials and grace periods are also marked
+`EXPIRED` the next time a platform page or the tenant subscription endpoint is
+read. Renewing adds one billing cycle: a period that is still running keeps its
+start and ends one cycle later; otherwise a new period starts now.
+
+An organisation that can't make changes is **read-only**: its data stays
+readable, but tickets, replies, files, categories, invitations and automation
+settings can't be added or changed, and employees can't be reactivated (`403`).
+Organisations without a subscription have no limits.
+
+### Enforcement
+
+Limits are checked in the service layer, so every endpoint that creates the
+thing is covered, and under a lock on the organisation row, so simultaneous
+requests can't overshoot a limit (see the PostgreSQL concurrency tests):
+
+| Limit | Checked when |
+|---|---|
+| Staff members | Inviting (pending invitations count), resending, accepting an invitation, reactivating an employee |
+| Tickets per month | Ticket creation by customers, visitor requests and their confirmation |
+| Storage, attachments | Files on tickets and replies |
+| Automation, SLA | Assignment, SLA timers, reminders and auto-close, when they run |
+
+Refusals are `403` with a readable `detail`.
+
+### API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET platform/dashboard/` | Totals, subscriptions by status, organisations per plan, recent activity |
+| `GET platform/organizations/` | Search (name, slug, email), filters (status, plan, subscription status including `NONE`), ordering, 20 per page |
+| `GET platform/organizations/<id>/` | Profile, subscription, member and ticket counts, usage, recent activity |
+| `GET platform/organizations/<id>/members/` | Members, read-only |
+| `POST platform/organizations/<id>/suspend/`, `activate/` | Idempotent. A suspended organisation is hidden from tenant endpoints (`404`); all its data is kept |
+| `platform/plans/` | List, create, retrieve, `PATCH`, `DELETE` (unused plans only), `POST <id>/deactivate/` |
+| `platform/subscriptions/` | List, assign, retrieve, `PATCH` (plan, billing cycle, dates, status), `POST <id>/cancel/`, `POST <id>/renew/` |
+| `GET platform/audit-logs/` | Filters: action, organisation, actor, date range |
+| `GET organizations/<slug>/subscription/`, `usage/` | The organisation's own plan and usage, for its Company Admins |
+
+### Audit log
+
+Every change a Platform Admin makes is recorded with the actor, the target and
+the previous and new values (`PlatformAuditLog`); the application can't change
+or delete entries. A new organisation's default subscription is recorded
+without an actor; automatic expiry is not recorded. Suspend and reactivate
+organisations through the platform API: the Django admin can still edit an
+organisation's `is_active` without an audit entry.
+
+### Using it locally
+
+1. Create a Platform Admin with `python manage.py createsuperuser` (step 7).
+2. Start Django (step 8) and the frontend (`npm run dev` in `frontend/`).
+3. Open `http://localhost:5173/platform/` and sign in with the superuser's
+   email and password. There is no workspace to choose.
+4. Create a plan and make it the default, so new registrations get a
+   subscription. Assign plans to existing organisations from
+   **Subscriptions** or from an organisation's page.
+
+| Page | Path |
+|---|---|
+| Sign-in | `/platform/login` |
+| Dashboard | `/platform/dashboard` |
+| Organisations | `/platform/organizations`, `/platform/organizations/<id>` |
+| Plans | `/platform/plans`, `/platform/plans/<id>` |
+| Subscriptions | `/platform/subscriptions`, `/platform/subscriptions/<id>` |
+| Audit log | `/platform/audit-logs` |
+| Plan & usage (Company Admins, staff app) | `/app/settings/plan-usage` |
+
+On the admin host the same pages are served without the `/platform` prefix.
+
+### Known limitations
+
+- No payment gateway, invoices or automatic card charging. Integrating a
+  billing provider is a future enhancement, as are business-hours SLA
+  targets.
+- Lapsed trials and grace periods are stored as `EXPIRED` only on the next
+  platform read or tenant subscription read, and without an audit entry; a
+  subscription cancelled at the end of its period stays `CANCELLED`. Access
+  always follows the dates.
+- The monthly ticket limit counts calendar months in UTC, not billing
+  periods.
+- **Assign subscription** on the Subscriptions page lists up to 200
+  organisations without a subscription; assign others from their
+  organisation's page.
+- The UI is tested with Vitest against a mocked API; there are no browser
+  end-to-end tests.
+
+---
+
 ## Background tasks (Celery)
 
 | Task | Runs | Does |
@@ -1044,6 +1206,13 @@ Authorization: Bearer <access token>
 - **Refresh token:** valid for **1 day**. Each use of `refresh/` returns a
   *new* refresh token and blacklists the old one, so a refresh token works
   only once.
+- **Reuse grace period:** for 30 seconds after a refresh, the old token is
+  accepted again while its replacement has not been used yet
+  (`REFRESH_TOKEN_REUSE_SECONDS`), and it gets that same replacement with a
+  new access token. This keeps a user signed in when the page is reloaded
+  while a refresh is in flight, and when two tabs of one session refresh at
+  the same moment. Using the replacement, logging out with it or resetting
+  the password ends the grace period.
 - **Login:** email matching ignores letter case. A wrong password, an unknown
   email and an inactive account all get the same `401` response.
 
@@ -1270,16 +1439,26 @@ API decides who may see what, on every request.
 |---|---|---|
 | Public website, `/register` | `http://localhost:5173/` | `deskflow.com`, `www.deskflow.com` |
 | Staff app | `/app/...` | `app.deskflow.com` |
+| Platform administration | `/platform/...` | `admin.deskflow.com` |
 | Customer portal of `<slug>` | `/portal/<slug>/...` | `<slug>.deskflow.com` |
 
-Host labels that aren't valid slugs, and the reserved `www`, `app` and `api`,
-are never treated as portals.
+Host labels that aren't valid slugs, and the reserved `www`, `app`, `api` and
+`admin`, are never treated as portals.
 
 - **Staff app:** sign-in (workspace, email, password), dashboard, tickets
   (search and filters kept in the URL), ticket detail (conversation, internal
   notes, attachments, history, status/priority/category/assignee), notifications,
   team (members; invitations for Company Admins), categories (read-only for
-  agents), notification preferences, automation (Company Admins only).
+  agents), notification preferences, automation and plan & usage (Company
+  Admins only; usage meters from the API, a notice when the workspace is
+  read-only).
+- **Platform administration** (Platform Admins only): sign-in, dashboard,
+  organisations (search, filters and ordering kept in the URL; detail with
+  usage, members and recent activity; suspend and reactivate), plans (create,
+  edit, make default, deactivate, delete when unused), subscriptions (assign,
+  edit, renew, cancel, mark past due or expired) and the audit log. Signing in
+  checks access with the dashboard API; an account that isn't a Platform Admin
+  is refused, and a session started on that page is ended.
 - **Customer portal:** home, sign-in, overview with ticket counts, my tickets
   (status filter), ticket conversation (reply, close, reopen), new ticket (a
   request confirmed by email for visitors, attachments for signed-in
@@ -1292,12 +1471,37 @@ are never treated as portals.
 Navigation shows Company Admins and Support Agents only what their role can
 use, but that is a convenience: the API refuses the rest regardless.
 
+### Light and dark mode
+
+Every page follows the device's light or dark setting. The theme button in
+each header (and on sign-in pages) chooses Light, Dark or System; the choice
+is kept in this browser's `localStorage` (`deskflow-theme`, the only value
+stored there) and applied before the first paint by a small script in
+`index.html`.
+
+Components are written once, for light mode. In dark mode `src/index.css`
+flips the colour scales: `slate-50` becomes the darkest background,
+`slate-900` the lightest text, light tints (50-300) become dark tints and text
+shades (700-900) become light, while the middle steps (400-600) stay the same
+for fills and icons. So:
+
+- Use `bg-surface` for cards, panels, menus and dialogs, not `bg-white`
+  (which stays white, e.g. for the switch knob).
+- A fill behind white text that uses a flipped step, such as a
+  `hover:bg-brand-700`, needs its own `dark:` class (see
+  `src/components/ui/styles.ts`).
+
 ### Sessions and security in the browser
 
 - **Tokens.** The access token is kept in memory only. The refresh token is
   kept in `sessionStorage`, so a reload restores the session but a new tab
   signs in again. Tokens are never written to `localStorage`, cookies, URLs or
   logs.
+- **Duplicated tabs.** Chrome's "Duplicate tab" copies `sessionStorage`, so
+  both tabs hold the same refresh token. When one of them refreshes, it hands
+  the new refresh token to the other over a `BroadcastChannel`; without this,
+  the other tab would be signed out about 15 minutes later. The channel name
+  is random for each sign-in, so tabs of other sign-ins never receive it.
 - **Refreshing.** On a `401`, one refresh request runs at a time and every
   waiting request is retried once with the new token. A rejected refresh
   token ends the session, and the sign-in page says so. Network errors and
@@ -1340,8 +1544,8 @@ production you also need wildcard DNS and TLS for `*.deskflow.com`, Django's
 
 ### Known limitations
 
-- Sessions are per tab: a new tab needs a new sign-in, and signing out ends
-  only that tab's session.
+- Sessions are per tab: a new tab needs a new sign-in. A duplicated tab
+  shares its original's session, so signing out in either ends both.
 - A staff tab works in one workspace at a time ("Switch workspace" in the
   user menu changes it).
 - After a password reset the page offers the staff sign-in; customers sign

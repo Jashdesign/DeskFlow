@@ -64,7 +64,7 @@ export function ReplyComposer({ onSubmit, allowInternal = false, label = 'Reply'
       noValidate
       className={cx(
         'rounded-xl border p-4 shadow-sm',
-        isInternal ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white',
+        isInternal ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-surface',
       )}
     >
       {allowInternal && (
@@ -75,7 +75,7 @@ export function ReplyComposer({ onSubmit, allowInternal = false, label = 'Reply'
             onClick={() => setIsInternal(false)}
             className={cx(
               'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium',
-              !isInternal ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900',
+              !isInternal ? 'bg-surface text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900',
             )}
           >
             <MessageSquare className="size-4" aria-hidden />
@@ -87,7 +87,7 @@ export function ReplyComposer({ onSubmit, allowInternal = false, label = 'Reply'
             onClick={() => setIsInternal(true)}
             className={cx(
               'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium',
-              isInternal ? 'bg-white text-amber-800 shadow-sm' : 'text-slate-600 hover:text-slate-900',
+              isInternal ? 'bg-surface text-amber-800 shadow-sm' : 'text-slate-600 hover:text-slate-900',
             )}
           >
             <Lock className="size-4" aria-hidden />
@@ -109,8 +109,16 @@ export function ReplyComposer({ onSubmit, allowInternal = false, label = 'Reply'
         {...register('body')}
       />
       <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
-        <FilePicker files={files} onChange={setFiles} error={fileError} disabled={isSubmitting} />
-        <Button type="submit" loading={isSubmitting} className={cx(isInternal && 'bg-amber-600 hover:bg-amber-700')}>
+        <FilePicker
+          files={files}
+          onChange={(next) => {
+            setFiles(next);
+            setFileError(null);
+          }}
+          error={fileError}
+          disabled={isSubmitting}
+        />
+        <Button type="submit" loading={isSubmitting} className={cx(isInternal && 'bg-amber-600 hover:bg-amber-700 dark:hover:bg-amber-500')}>
           {isInternal ? 'Add internal note' : 'Send reply'}
         </Button>
       </div>

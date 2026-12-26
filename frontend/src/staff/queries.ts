@@ -16,6 +16,7 @@ export const staffKeys = {
   invitations: (slug: string) => ['staff', slug, 'invitations'] as const,
   categories: (slug: string) => ['staff', slug, 'categories'] as const,
   automation: (slug: string) => ['staff', slug, 'automation'] as const,
+  plan: (slug: string) => ['staff', slug, 'plan'] as const,
 };
 
 const REFERENCE_STALE_MS = 5 * 60_000;

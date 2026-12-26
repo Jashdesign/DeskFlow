@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import { type ComponentType, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
 import { cx } from '@/lib/cx';
@@ -8,6 +9,8 @@ export interface MenuItem {
   icon?: ComponentType<{ className?: string }>;
   danger?: boolean;
   disabled?: boolean;
+  /** Makes the item one of a set of options, marked when chosen. */
+  checked?: boolean;
 }
 
 interface MenuProps {
@@ -29,7 +32,7 @@ export function Menu({ label, trigger, items, header, align = 'right', triggerCl
 
   useEffect(() => {
     if (!open) return;
-    rootRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
+    rootRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])')?.focus();
     const closeOnOutsideClick = (event: MouseEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -44,7 +47,7 @@ export function Menu({ label, trigger, items, header, align = 'right', triggerCl
 
   function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const options = Array.from(
-      rootRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [],
+      rootRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? [],
     );
     const index = options.indexOf(document.activeElement as HTMLElement);
     if (event.key === 'Escape') {
@@ -83,16 +86,17 @@ export function Menu({ label, trigger, items, header, align = 'right', triggerCl
           aria-label={label}
           onKeyDown={onMenuKeyDown}
           className={cx(
-            'absolute z-30 mt-2 min-w-52 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg',
+            'absolute z-30 mt-2 min-w-52 overflow-hidden rounded-lg border border-slate-200 bg-surface py-1 shadow-lg',
             align === 'right' ? 'right-0' : 'left-0',
           )}
         >
           {header && <div className="border-b border-slate-100 px-3 py-2">{header}</div>}
-          {items.map(({ label: itemLabel, onSelect, icon: Icon, danger, disabled }) => (
+          {items.map(({ label: itemLabel, onSelect, icon: Icon, danger, disabled, checked }) => (
             <button
               key={itemLabel}
               type="button"
-              role="menuitem"
+              role={checked === undefined ? 'menuitem' : 'menuitemradio'}
+              aria-checked={checked}
               disabled={disabled}
               onClick={() => {
                 close();
@@ -100,11 +104,12 @@ export function Menu({ label, trigger, items, header, align = 'right', triggerCl
               }}
               className={cx(
                 'flex w-full items-center gap-2 px-3 py-2 text-left text-sm focus:outline-none disabled:cursor-not-allowed disabled:opacity-50',
-                danger ? 'text-red-600 hover:bg-red-50 focus:bg-red-50' : 'text-slate-700 hover:bg-slate-50 focus:bg-slate-100',
+                danger ? 'text-red-700 hover:bg-red-50 focus:bg-red-50' : 'text-slate-700 hover:bg-slate-50 focus:bg-slate-100',
               )}
             >
               {Icon && <Icon className="size-4 shrink-0" />}
               {itemLabel}
+              {checked && <Check className="ml-auto size-4 shrink-0 text-brand-700" aria-hidden />}
             </button>
           ))}
         </div>

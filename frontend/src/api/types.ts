@@ -240,3 +240,173 @@ export interface AssignmentRule {
   created_at: string;
   updated_at: string;
 }
+
+export type SubscriptionStatus = 'TRIAL' | 'ACTIVE' | 'PAST_DUE' | 'CANCELLED' | 'EXPIRED';
+export type BillingCycle = 'MONTHLY' | 'YEARLY' | 'NONE';
+
+/** For each limit, null means unlimited and 0 means none. */
+export interface PlanTerms {
+  name: string;
+  code: string;
+  description: string;
+  /** Decimal strings such as "19.00"; informational only, DeskFlow takes no payments. */
+  monthly_price: string | null;
+  annual_price: string | null;
+  currency: string;
+  max_staff_members: number | null;
+  max_monthly_tickets: number | null;
+  max_storage_bytes: number | null;
+  attachments_enabled: boolean;
+  automation_enabled: boolean;
+  sla_enabled: boolean;
+}
+
+export interface PlanInput extends PlanTerms {
+  is_active: boolean;
+  is_default: boolean;
+}
+
+export interface Plan extends PlanInput {
+  id: number;
+  subscription_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlanSummary {
+  id: number;
+  name: string;
+  code: string;
+  is_active: boolean;
+}
+
+export interface SubscriptionState {
+  status: SubscriptionStatus;
+  billing_cycle: BillingCycle;
+  starts_at: string;
+  current_period_start: string | null;
+  current_period_end: string | null;
+  trial_ends_at: string | null;
+  grace_period_ends_at: string | null;
+  cancel_at_period_end: boolean;
+  ended_at: string | null;
+  /** False once the subscription has ended: the organization is then read-only. */
+  allows_changes: boolean;
+}
+
+/** What a Company Admin sees of their own subscription. */
+export interface TenantSubscription extends SubscriptionState {
+  plan: PlanTerms;
+}
+
+export interface LimitUsage {
+  used: number;
+  limit: number | null;
+}
+
+export interface Usage {
+  has_subscription: boolean;
+  allows_changes: boolean;
+  month_start: string;
+  staff_members: LimitUsage & { pending_invitations: number };
+  monthly_tickets: LimitUsage;
+  storage_bytes: LimitUsage;
+  features: { attachments: boolean; automation: boolean; sla: boolean };
+}
+
+export interface PlatformOrganizationSummary {
+  id: number;
+  name: string;
+  slug: string;
+  is_active: boolean;
+}
+
+export interface Subscription extends SubscriptionState {
+  id: number;
+  organization: PlatformOrganizationSummary;
+  plan: PlanSummary;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlatformOrganization extends PlatformOrganizationSummary {
+  email: string;
+  created_at: string;
+  active_staff_count: number;
+  customer_count: number;
+  ticket_count: number;
+  plan: PlanSummary | null;
+  subscription_status: SubscriptionStatus | null;
+}
+
+export type AuditAction =
+  | 'ORGANIZATION_ACTIVATED'
+  | 'ORGANIZATION_SUSPENDED'
+  | 'PLAN_CREATED'
+  | 'PLAN_UPDATED'
+  | 'PLAN_ACTIVATED'
+  | 'PLAN_DEACTIVATED'
+  | 'PLAN_DELETED'
+  | 'DEFAULT_PLAN_CHANGED'
+  | 'SUBSCRIPTION_ASSIGNED'
+  | 'SUBSCRIPTION_UPDATED'
+  | 'SUBSCRIPTION_CANCELLED'
+  | 'SUBSCRIPTION_RENEWED';
+
+export type AuditValue = string | number | boolean | null;
+
+export interface AuditLogEntry {
+  id: number;
+  action: AuditAction;
+  target_type: 'ORGANIZATION' | 'PLAN' | 'SUBSCRIPTION';
+  target_id: number;
+  /** For plan entries, the plan's current name, or the name it had when it was deleted; null otherwise. */
+  target_name: string | null;
+  /** Null for changes DeskFlow made itself, such as a new organization's default plan. */
+  actor: Person | null;
+  organization: PlatformOrganizationSummary | null;
+  previous_values: Record<string, AuditValue>;
+  new_values: Record<string, AuditValue>;
+  created_at: string;
+}
+
+export interface PlatformOrganizationDetail extends PlatformOrganizationSummary {
+  email: string;
+  contact_number: string;
+  website: string;
+  portal_url: string;
+  created_at: string;
+  updated_at: string;
+  subscription: Subscription | null;
+  members: { admins: number; agents: number; customers: number; inactive: number };
+  tickets: { total: number; open: number; resolved: number; closed: number; created_this_month: number };
+  usage: Usage;
+  recent_activity: AuditLogEntry[];
+}
+
+export interface PlatformMember {
+  id: number;
+  email: string;
+  first_name: string;
+  last_name: string;
+  role: MembershipRole;
+  is_active: boolean;
+  account_is_active: boolean;
+  joined_at: string;
+}
+
+export interface OrganizationStatusChange {
+  detail: string;
+  changed: boolean;
+  organization: PlatformOrganizationSummary;
+}
+
+export interface PlatformDashboard {
+  month_start: string;
+  organizations: { total: number; active: number; suspended: number; without_subscription: number };
+  users: { total: number; active: number };
+  tickets: { total: number; created_this_month: number };
+  subscriptions: Record<Lowercase<SubscriptionStatus>, number>;
+  plans: { id: number; name: string; code: string; organizations: number }[];
+  recent_activity: AuditLogEntry[];
+}

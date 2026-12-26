@@ -144,6 +144,20 @@ describe('signed-in customers', () => {
 });
 
 describe('confirming a visitor request', () => {
+  it('says as soon as the page opens that a link was already used', async () => {
+    server.use(
+      http.post(apiUrl('/public/acme/ticket-submissions/check/'), () =>
+        HttpResponse.json({ token: ['This request has already been confirmed.'] }, { status: 400 }),
+      ),
+    );
+    renderApp('/portal/acme/confirm-request/request-token');
+
+    expect(await screen.findByRole('heading', { name: "This link can't be used" })).toBeInTheDocument();
+    expect(screen.getByText('This request has already been confirmed.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Send a new request' })).toHaveAttribute('href', '/portal/acme/tickets/new');
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+  });
+
   it('creates the account with a password, sending no token', async () => {
     let confirmation: { authorization: string | null; body: unknown } | null = null;
     server.use(

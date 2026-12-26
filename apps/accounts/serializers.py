@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model, password_validation
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
@@ -18,17 +19,31 @@ User = get_user_model()
 
 class TokenRefreshSerializer(SimpleJWTTokenRefreshSerializer):
     """
-    Simple JWT's refresh serializer, except that a token whose user was deleted
-    gets a 401. Simple JWT 5.5 lets User.DoesNotExist escape, causing a 500.
+    Simple JWT's refresh serializer, with two changes:
+
+    - A token whose user was deleted gets a 401. Simple JWT 5.5 lets
+      User.DoesNotExist escape, causing a 500.
+    - A token rotated moments ago is accepted again while its replacement is
+      unused (see services.refresh_rotated_token). Requests with the same
+      token are handled one after the other (services.lock_refresh_token).
     """
 
     def validate(self, attrs):
-        try:
-            return super().validate(attrs)
-        except User.DoesNotExist:
-            raise AuthenticationFailed(
-                self.error_messages["no_active_account"], "no_active_account"
-            ) from None
+        with transaction.atomic():
+            services.lock_refresh_token(attrs["refresh"])
+            try:
+                data = super().validate(attrs)
+            except User.DoesNotExist:
+                raise AuthenticationFailed(
+                    self.error_messages["no_active_account"], "no_active_account"
+                ) from None
+            except TokenError:
+                data = services.refresh_rotated_token(attrs["refresh"])
+                if data is None:
+                    raise
+            else:
+                services.remember_rotation(attrs["refresh"], data["refresh"])
+        return data
 
 
 class LogoutSerializer(serializers.Serializer):

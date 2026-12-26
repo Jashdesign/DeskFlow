@@ -3,7 +3,7 @@ import axios from 'axios';
 import { API_BASE_URL } from '@/config/env';
 
 import { toApiError } from './errors';
-import { clearTokens, getAccessToken, getRefreshToken, notifySessionExpired, saveTokens } from './tokens';
+import { clearTokens, getAccessToken, getRefreshToken, notifySessionExpired, saveRefreshedTokens } from './tokens';
 import type { TokenPair } from './types';
 
 declare module 'axios' {
@@ -30,7 +30,7 @@ async function requestNewAccessToken(): Promise<string | null> {
   if (!refresh) return null;
   try {
     const { data } = await refreshClient.post<TokenPair>('/auth/refresh/', { refresh });
-    saveTokens(data);
+    saveRefreshedTokens(refresh, data);
     return data.access;
   } catch (error) {
     // A rejected refresh token (expired, rotated or revoked) ends the session.

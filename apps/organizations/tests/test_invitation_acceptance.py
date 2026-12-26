@@ -14,6 +14,7 @@ from .helpers import PASSWORD, TenantAPITestCase
 User = get_user_model()
 
 ACCEPT_URL = "/api/v1/invitations/accept/"
+CHECK_URL = "/api/v1/invitations/check/"
 LOGIN_URL = "/api/v1/auth/login/"
 NEW_PASSWORD = "An0ther-Str0ng-Pass!"
 
@@ -173,6 +174,22 @@ class InvitationAcceptanceTests(TenantAPITestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(response.json(), {"token": [message]})
                 self.assertFalse(User.objects.filter(email="new.agent@example.com").exists())
+
+    def test_a_link_can_be_checked_without_accepting_it(self):
+        def check(token):
+            return self.client.post(CHECK_URL, {"token": token}, format="json")
+
+        # Checking ignores a signed-in user: it never accepts the invitation.
+        self.authenticate(self.abc_agent.user)
+        self.assertEqual(check(self.token).status_code, 204)
+        self.assertStillPending()
+        self.assertEqual(check("not-a-real-token").json(), {"token": [services.INVITATION_INVALID]})
+
+        Invitation.objects.filter(pk=self.invitation.pk).update(status=InvitationStatus.REVOKED)
+        response = check(self.token)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"token": ["This invitation has been revoked."]})
 
     def test_invitation_of_a_deactivated_organisation_is_rejected(self):
         Organization.objects.filter(pk=self.abc.pk).update(is_active=False)

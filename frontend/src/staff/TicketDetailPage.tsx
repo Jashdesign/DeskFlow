@@ -315,7 +315,7 @@ function TicketHistory({ ticketNumber }: { ticketNumber: number }) {
     <div className="space-y-4">
       <ol className="space-y-3">
         {history.data.results.map((entry) => (
-          <li key={entry.id} className="flex gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm">
+          <li key={entry.id} className="flex gap-3 rounded-lg border border-slate-200 bg-surface px-4 py-3 text-sm">
             <History className="mt-0.5 size-4 shrink-0 text-slate-400" aria-hidden />
             <div>
               <p className="text-slate-800">
@@ -327,7 +327,7 @@ function TicketHistory({ ticketNumber }: { ticketNumber: number }) {
           </li>
         ))}
       </ol>
-      <Pagination page={page} count={history.data.count} onPageChange={setPage} noun="changes" />
+      <Pagination page={page} count={history.data.count} onPageChange={setPage} noun={['change', 'changes']} />
     </div>
   );
 }

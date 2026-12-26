@@ -12,6 +12,8 @@ import type {
   Paginated,
   RegistrationRequest,
   RegistrationResponse,
+  TenantSubscription,
+  Usage,
 } from './types';
 
 export async function registerCompany(body: RegistrationRequest) {
@@ -36,6 +38,12 @@ export interface NewEmployeeAccount {
  * account is created, and no token is sent so the API can't mistake the
  * request for the signed-in account's.
  */
+/** Resolves to true while the invitation can still be accepted; otherwise fails with the reason (400). */
+export async function checkInvitation(token: string) {
+  await api.post('/invitations/check/', { token }, { anonymous: true });
+  return true;
+}
+
 export async function acceptInvitation(token: string, newAccount?: NewEmployeeAccount) {
   const { data } = await api.post<InvitationAcceptance>(
     '/invitations/accept/',
@@ -94,5 +102,16 @@ export async function inviteEmployee(slug: string, body: { email: string; role: 
 
 export async function updateInvitation(slug: string, invitationId: number, action: 'resend' | 'revoke') {
   const { data } = await api.post<Invitation>(`${organizationPath(slug)}/invitations/${invitationId}/${action}/`);
+  return data;
+}
+
+/** The workspace's plan and subscription (Company Admins). 404 when no plan is assigned. */
+export async function getSubscription(slug: string) {
+  const { data } = await api.get<TenantSubscription>(`${organizationPath(slug)}/subscription/`);
+  return data;
+}
+
+export async function getUsage(slug: string) {
+  const { data } = await api.get<Usage>(`${organizationPath(slug)}/usage/`);
   return data;
 }

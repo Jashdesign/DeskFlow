@@ -16,7 +16,7 @@ export function NotificationSummary({ notification }: { notification: Notificati
           {unread && <span className="sr-only"> (unread)</span>}
         </p>
         <p className="mt-0.5 line-clamp-2 text-sm whitespace-pre-line text-slate-600">{notification.message}</p>
-        <p className="mt-1 text-xs text-slate-400">
+        <p className="mt-1 text-xs text-slate-500">
           <time dateTime={notification.created_at} title={formatDateTime(notification.created_at)}>
             {formatRelative(notification.created_at)}
           </time>

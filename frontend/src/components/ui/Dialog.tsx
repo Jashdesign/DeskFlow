@@ -44,7 +44,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       className={cx(
-        'm-auto w-[calc(100%-2rem)] rounded-xl bg-white p-0 text-slate-900 shadow-xl backdrop:backdrop-blur-[1px]',
+        'm-auto w-[calc(100%-2rem)] rounded-xl bg-surface p-0 text-slate-900 shadow-xl backdrop:backdrop-blur-[1px]',
         SIZES[size],
       )}
     >

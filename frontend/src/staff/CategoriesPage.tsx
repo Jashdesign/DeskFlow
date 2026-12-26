@@ -81,7 +81,7 @@ export default function CategoriesPage() {
       ) : categories.isError ? (
         <QueryError error={categories.error} onRetry={() => void categories.refetch()} />
       ) : categories.data.results.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white">
+        <div className="rounded-xl border border-slate-200 bg-surface">
           <EmptyState
             icon={Tags}
             title="No categories yet"
@@ -89,7 +89,7 @@ export default function CategoriesPage() {
           />
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-surface shadow-sm">
           <ul className="divide-y divide-slate-100">
             {categories.data.results.map((category) => (
               <li key={category.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
@@ -136,7 +136,7 @@ export default function CategoriesPage() {
             ))}
           </ul>
           <div className="border-t border-slate-100 px-4 py-3">
-            <Pagination page={page} count={categories.data.count} noun="categories" onPageChange={setPage} />
+            <Pagination page={page} count={categories.data.count} noun={['category', 'categories']} onPageChange={setPage} />
           </div>
         </div>
       )}

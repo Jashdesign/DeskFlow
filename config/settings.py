@@ -69,6 +69,8 @@ REST_FRAMEWORK = {
         # Anonymous ticket requests (per IP) and their confirmation links.
         'ticket_submission': '5/hour',
         'ticket_submission_confirm': '10/hour',
+        # Checking an invitation or confirmation link when its page opens (per IP).
+        'link_check': '30/hour',
         # Tickets opened by logged-in customers (per user).
         'ticket_create': '20/hour',
     },
@@ -107,6 +109,11 @@ SIMPLE_JWT = {
     'UPDATE_LAST_LOGIN': True,
 }
 
+# Seconds during which a just-rotated refresh token is accepted once more, as
+# long as its replacement is unused. A page reloaded mid-refresh never stores
+# the replacement; without this grace period its user would be signed out.
+REFRESH_TOKEN_REUSE_SECONDS = 30
+
 # API documentation (drf-spectacular)
 SPECTACULAR_SETTINGS = {
     'TITLE': 'DeskFlow API',
@@ -129,6 +136,7 @@ SPECTACULAR_SETTINGS = {
         'RoleEnum': 'apps.organizations.models.EMPLOYEE_ROLE_CHOICES',
         'InvitationStatusEnum': 'apps.organizations.models.InvitationStatus',
         'TicketStatusEnum': 'apps.tickets.models.TicketStatus',
+        'SubscriptionStatusEnum': 'apps.platform_admin.models.SubscriptionStatus',
     },
 }
 
@@ -186,6 +194,7 @@ INSTALLED_APPS = [
     'apps.notifications.apps.NotificationsConfig',
     'apps.automation.apps.AutomationConfig',
     'apps.reporting.apps.ReportingConfig',
+    'apps.platform_admin.apps.PlatformAdminConfig',
 ]
 
 MIDDLEWARE = [

@@ -9,6 +9,15 @@
     <meta name="description" content="DeskFlow is a helpdesk for support teams and their customers." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>DeskFlow</title>
+    <script>
+      // Apply the saved or system theme before the first paint, as src/lib/theme.ts does.
+      try {
+        var theme = localStorage.getItem('deskflow-theme');
+        if (theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (error) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
